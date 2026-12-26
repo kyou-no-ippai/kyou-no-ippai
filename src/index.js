@@ -1,6 +1,8 @@
 // 今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア Vol.01九州エリア版
 // Cloudflare Worker: server-rendered diary pages with OGP, D1 data, KV photos,
-// /write input form (protected by Cloudflare Access), PWA manifest.
+// /write input form (admin login via GitHub OAuth), PWA manifest.
+// Cloudflare Access was rejected: even its free plan requires a payment
+// method. GitHub OAuth keeps the fixed cost at zero.
 // If env.DB is not bound yet, falls back to the seed entries below so the
 // site never breaks during deploy ordering. Fixed cost: zero (free tiers).
 
@@ -117,9 +119,185 @@ async function getEntry(env, id) {
   return entries.find((e) => e.id === id) || null;
 }
 
-function isAuthorized(request, env) {
+// ---- Admin login: GitHub OAuth -------------------------------------------
+// Env: GITHUB_CLIENT_ID (var, public), GITHUB_CLIENT_SECRET (Worker secret,
+// also the HMAC key for cookies), ADMIN_GITHUB_LOGIN (default kyou-no-ippai).
+// OAuth App callback URL: https://ramen.kyou-no-ippai.workers.dev/auth/callback
+const SESSION_COOKIE = "ramen_session";
+const STATE_COOKIE = "ramen_oauth_state";
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
+
+function oauthConfigured(env) {
+  return !!(
+    env &&
+    env.GITHUB_CLIENT_ID &&
+    !String(env.GITHUB_CLIENT_ID).startsWith("REPLACE_WITH") &&
+    env.GITHUB_CLIENT_SECRET
+  );
+}
+
+function adminLogin(env) {
+  return (env && env.ADMIN_GITHUB_LOGIN) || "kyou-no-ippai";
+}
+
+const b64urlEncode = (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+const b64urlDecode = (s) => {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+};
+
+async function hmacSign(env, data) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(env.GITHUB_CLIENT_SECRET),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
+  return b64urlEncode(sig);
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function parseCookies(request) {
+  const cookies = {};
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const idx = part.indexOf("=");
+    if (idx > 0) cookies[part.slice(0, idx).trim()] = part.slice(idx + 1).trim();
+  }
+  return cookies;
+}
+
+async function makeSessionCookie(env, login) {
+  const payload = b64urlEncode(new TextEncoder().encode(JSON.stringify({
+    login, exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
+  })));
+  const value = `${payload}.${await hmacSign(env, payload)}`;
+  return `${SESSION_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE}`;
+}
+
+// Returns the logged-in GitHub login, or null.
+async function sessionLogin(request, env) {
+  if (!oauthConfigured(env)) return null;
+  const value = parseCookies(request)[SESSION_COOKIE];
+  if (!value) return null;
+  const [payload, sig] = value.split(".");
+  if (!payload || !sig) return null;
+  if (!timingSafeEqual(sig, await hmacSign(env, payload))) return null;
+  try {
+    const data = JSON.parse(new TextDecoder().decode(b64urlDecode(payload)));
+    if (!data.login || data.exp < Math.floor(Date.now() / 1000)) return null;
+    return data.login;
+  } catch {
+    return null;
+  }
+}
+
+async function isAuthorized(request, env) {
   if (env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1") return true;
-  return !!request.headers.get("Cf-Access-Authenticated-User-Email");
+  return (await sessionLogin(request, env)) === adminLogin(env);
+}
+
+async function handleLogin(request, env, origin) {
+  if (!oauthConfigured(env)) {
+    return new Response(layout({
+      title: `ログイン未設定｜${SITE_NAME}`,
+      description: SITE_DESC,
+      ogImage: `${origin}/og/default.svg`,
+      ogUrl: `${origin}/login`,
+      noindex: true,
+      body: `<p><a href="/">← 日記一覧へ</a></p>
+        <h1>ログイン未設定</h1>
+        <p>管理者ログイン（GitHub OAuth）がまだ設定されていません。GITHUB_CLIENT_ID と GITHUB_CLIENT_SECRET を設定してください。</p>`,
+    }), { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  const state = b64urlEncode(crypto.getRandomValues(new Uint8Array(24)));
+  const stateCookie =
+    `${STATE_COOKIE}=${state}.${await hmacSign(env, state)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`;
+  const authorize = new URL("https://github.com/login/oauth/authorize");
+  authorize.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
+  authorize.searchParams.set("redirect_uri", `${origin}/auth/callback`);
+  authorize.searchParams.set("scope", "read:user");
+  authorize.searchParams.set("state", state);
+  return new Response(null, {
+    status: 302,
+    headers: { location: authorize.href, "set-cookie": stateCookie },
+  });
+}
+
+async function handleAuthCallback(request, env, origin, url) {
+  const fail = (message, status = 403) => new Response(layout({
+    title: `ログインできませんでした｜${SITE_NAME}`,
+    description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/login`,
+    noindex: true,
+    body: `<p><a href="/">← 日記一覧へ</a></p><h1>ログインできませんでした</h1>
+      <p>${esc(message)}</p><p><a href="/login">もう一度ログインする</a></p>`,
+  }), { status, headers: { "content-type": "text/html; charset=utf-8" } });
+
+  if (!oauthConfigured(env)) return fail("ログイン未設定です。", 503);
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const stateCookie = parseCookies(request)[STATE_COOKIE] || "";
+  const [cookieState, cookieSig] = stateCookie.split(".");
+  if (!code || !state || state !== cookieState ||
+      !timingSafeEqual(cookieSig || "", await hmacSign(env, state))) {
+    return fail("認証の確認に失敗しました（state不一致）。");
+  }
+
+  const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      client_id: env.GITHUB_CLIENT_ID,
+      client_secret: env.GITHUB_CLIENT_SECRET,
+      code,
+      redirect_uri: `${origin}/auth/callback`,
+    }),
+  });
+  const tokenData = await tokenRes.json().catch(() => ({}));
+  if (!tokenData.access_token) return fail("GitHubとの認証に失敗しました。", 502);
+
+  const userRes = await fetch("https://api.github.com/user", {
+    headers: {
+      authorization: `Bearer ${tokenData.access_token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "kyou-no-ippai-worker",
+    },
+  });
+  const user = await userRes.json().catch(() => ({}));
+  if (!user.login) return fail("GitHubユーザー情報を取得できませんでした。", 502);
+  if (user.login !== adminLogin(env)) {
+    return fail(`このアカウント（${user.login}）には管理者権限がありません。`);
+  }
+
+  const headers = new Headers({ location: "/write" });
+  headers.append("set-cookie", await makeSessionCookie(env, user.login));
+  headers.append("set-cookie",
+    `${STATE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+  return new Response(null, { status: 302, headers });
+}
+
+function renderLoginGuide(origin) {
+  return layout({
+    title: `ログイン｜${SITE_NAME}`,
+    description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/write`,
+    noindex: true,
+    body: `<p><a href="/">← 日記一覧へ</a></p>
+      <h1>日記を書くにはログインが必要です</h1>
+      <p>入力フォームは管理者専用です。GitHubアカウントでログインしてください。</p>
+      <p><a href="/login"><button type="button">GitHubでログイン</button></a></p>`,
+  });
 }
 
 function layout({ title, description, ogImage, ogUrl, body, noindex = false }) {
@@ -266,11 +444,10 @@ function scoreSelect(name, label) {
   return `<label>${label}<select id="score-${name}">${opts}</select></label>`;
 }
 
-function renderWrite(origin) {
+function renderWrite(origin, login) {
   const body = `
-    <p><a href="/">← 日記一覧へ</a></p>
+    <p><a href="/">← 日記一覧へ</a>${login ? `｜${esc(login)} でログイン中｜<a href="/logout">ログアウト</a>` : ""}</p>
     <h1>＋ 今日の一杯を書く</h1>
-    <p class="muted">このページはCloudflare Accessで保護されます。保存にはログインが必要です。</p>
     <div id="msg" class="card" style="display:none"></div>
     <label>ニックネーム<input id="nickname" value="リュウ"></label>
     <label>店名<input id="shopName" placeholder="例：一味ラーメン 久留米合川店"></label>
@@ -539,8 +716,8 @@ async function savePhotos(env, entryId, photos, ogImage) {
 }
 
 async function handleApi(request, env, url) {
-  if (!isAuthorized(request, env)) {
-    return json({ error: "unauthorized: Cloudflare Access login required" }, 403);
+  if (!(await isAuthorized(request, env))) {
+    return json({ error: "unauthorized: admin login required (/login)" }, 403);
   }
   if (!env || !env.DB) {
     return json({ error: "D1 binding DB is not configured yet" }, 503);
@@ -670,7 +847,28 @@ export default {
       return html(renderTop(origin, entries, url.searchParams));
     }
 
-    if (url.pathname === "/write") return html(renderWrite(origin));
+    if (url.pathname === "/login") return handleLogin(request, env, origin);
+
+    if (url.pathname === "/auth/callback") return handleAuthCallback(request, env, origin, url);
+
+    if (url.pathname === "/logout") {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: "/",
+          "set-cookie": `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
+        },
+      });
+    }
+
+    if (url.pathname === "/write") {
+      const login = await sessionLogin(request, env);
+      if (login !== adminLogin(env) &&
+          !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+        return html(renderLoginGuide(origin));
+      }
+      return html(renderWrite(origin, login));
+    }
 
     const diaryMatch = url.pathname.match(/^\/diary\/(\d+)$/);
     if (diaryMatch) {
