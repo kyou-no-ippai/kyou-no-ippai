@@ -14,14 +14,15 @@
 - D1未接続の間は `src/index.js` 内のseed日記2件でフォールバック表示（デプロイ順序で壊れない）
 - 日記ページはサーバーレンダリングで `/diary/{id}` の実URLを持ち、OGPメタタグ（トップ写真サムネイル `/og/{id}.jpg`）をHTMLに含める。非公開日記は404＋noindex
 - 入力フォーム `/write`（`?id=` で編集・削除）: 店名検索（OpenStreetMap Nominatim、出典表示）で住所ワンタップ入力、手入力も可。写真最大3枚（ブラウザ側で長辺1600px JPEGに縮小）、トップ写真指定、トップ写真から1200×630のOGP画像を生成して保存
-- 書き込みAPI（`POST /api/entries`、`PUT/DELETE /api/entries/{id}`）はCloudflare Accessで保護する前提。Worker側でも `Cf-Access-Authenticated-User-Email` ヘッダが無い書き込みは403（ローカルテスト時のみ `ALLOW_UNAUTHENTICATED_WRITE=1` で許可、本番では有効化しない）
+- 管理者ログインはGitHub OAuth（Cloudflare Accessは無料プランでも支払い方法登録が必須のため不採用、ゼロ円厳守）。許可ユーザーは `ADMIN_GITHUB_LOGIN`（既定 `kyou-no-ippai`）のみ。ログイン後はHMAC-SHA256署名付きセッションcookie（HttpOnly、30日）で `/write` と書き込みAPI（`POST /api/entries`、`PUT/DELETE /api/entries/{id}`）を許可し、未ログインの書き込みは403（ローカルテスト時のみ `ALLOW_UNAUTHENTICATED_WRITE=1` で許可、本番では有効化しない）。将来の会員制移行時は、フォームと日記データはそのままに認証だけ差し替える
 - PWA: `/manifest.webmanifest`＋アイコンSVG、theme-color対応。スマホのホーム画面に追加できる
 
 ## ルート
 
 - `/` 日記一覧（`?q=` 検索、`?area=` エリア、`?tag=` タグ、`?favorite=1` お気に入り）
 - `/diary/{id}` 日記詳細（共有用URL。発行後は変えない）
-- `/write` 入力フォーム（Access保護）／`/write?id={id}` 編集
+- `/write` 入力フォーム（管理者ログイン必須、未ログイン時はログイン案内）／`/write?id={id}` 編集
+- `/login` GitHub OAuthログイン開始／`/auth/callback` OAuthコールバック／`/logout` ログアウト
 - `/photos/{photoId}.jpg` 写真（KVから配信、キャッシュ付き）
 - `/og/{entryId}.jpg` トップ写真のOGP画像／`/og/default.svg` 既定OGP画像
 - `/manifest.webmanifest`、`/icon.svg`
@@ -34,8 +35,12 @@
 3. `seed.sql` をD1に実行する（スキーマ＋日記2件、id固定・再実行しても重複しない）
    例: `wrangler d1 execute kyou-no-ippai --remote --file=seed.sql`
 4. GitHubへpushして自動デプロイ（または `wrangler deploy`）
-5. Cloudflare Accessで `/write*` と `/api/*` を保護する（許可メールは所有者のみ）
-6. `/`、`/diary/1`、`/write`（Accessログイン後）の表示と保存を確認する
+5. 管理者ログイン（GitHub OAuth）を設定する
+   - GitHubでOAuth Appを作成する（Settings → Developer settings → OAuth Apps）。Authorization callback URL は `https://ramen.kyou-no-ippai.workers.dev/auth/callback`
+   - Client IDを `wrangler.toml` の `[vars] GITHUB_CLIENT_ID` に入れる（公開可）
+   - Client SecretはCloudflareダッシュボード（Workers & Pages → `ramen` → Settings → Variables and Secrets → Add → Secret）で `GITHUB_CLIENT_SECRET` という名前のsecretとして追加する。コードやGitに書かない
+   - 未設定の間は `/login` に「ログイン未設定」と表示され、書き込みは403のまま
+6. `/`、`/diary/1`、`/write`（GitHubログイン後）の表示と保存を確認する
 
 ## 運用ルール
 

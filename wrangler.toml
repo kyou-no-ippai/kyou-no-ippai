@@ -20,7 +20,18 @@ database_id = "db950e67-aa68-456f-8674-a67fd48a8928"
 binding = "PHOTOS"
 id = "5f0cab5fd8c640c5baf07526947a3082"
 
-# Local testing only: uncomment to allow writes without Cloudflare Access.
+# Admin login: GitHub OAuth (Cloudflare Access needs a payment method even
+# on its free plan, so it is not used; fixed cost stays zero).
+# 1. Create a GitHub OAuth App (Settings > Developer settings > OAuth Apps)
+#    with Authorization callback URL:
+#    https://ramen.kyou-no-ippai.workers.dev/auth/callback
+# 2. Put its Client ID below (public, safe to commit).
+# 3. Add the Client Secret as a Worker secret named GITHUB_CLIENT_SECRET
+#    (Cloudflare dashboard > Workers & Pages > ramen > Settings >
+#     Variables and Secrets > Add > Secret). Never commit the secret.
+[vars]
+GITHUB_CLIENT_ID = "Ov23lira0cNlsVlNMUMY"
+ADMIN_GITHUB_LOGIN = "kyou-no-ippai"
+# Local testing only: uncomment to allow writes without login.
 # Never enable in production.
-# [vars]
 # ALLOW_UNAUTHENTICATED_WRITE = "1"
