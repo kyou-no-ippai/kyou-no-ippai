@@ -1,0 +1,14 @@
+name = "kyou-no-ippai"
+main = "src/index.js"
+compatibility_date = "2026-12-26"
+workers_dev = true
+
+# Phase 2: diary data in D1, photos in R2 (free tier).
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "kyou-no-ippai"
+# database_id = "<set after creation>"
+#
+# [[r2_buckets]]
+# binding = "PHOTOS"
+# bucket_name = "kyou-no-ippai-photos"

@@ -1,0 +1,30 @@
+-- D1 schema (phase 2). Diary entries and their photos.
+CREATE TABLE IF NOT EXISTS diary_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nickname TEXT NOT NULL,
+  shop_name TEXT NOT NULL,
+  area TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  visited_on TEXT NOT NULL DEFAULT '',
+  ordered_items TEXT NOT NULL DEFAULT '',
+  hitokoto TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL DEFAULT '',
+  ryugi TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  conditions_json TEXT NOT NULL DEFAULT '[]',
+  scores_json TEXT NOT NULL DEFAULT '{}',
+  is_public INTEGER NOT NULL DEFAULT 1,
+  is_favorite INTEGER NOT NULL DEFAULT 0,
+  top_photo_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id INTEGER NOT NULL REFERENCES diary_entries(id),
+  r2_key TEXT NOT NULL,
+  og_r2_key TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
