@@ -1,4 +1,6 @@
--- D1 schema (phase 2). Diary entries and their photos.
+-- D1 schema: diary entries and their photos.
+-- Photo binaries live in KV (binding PHOTOS): key photo:{photoId},
+-- OGP derivative (1200x630 JPEG) at key og:{entryId}.
 CREATE TABLE IF NOT EXISTS diary_entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   nickname TEXT NOT NULL,
@@ -23,8 +25,7 @@ CREATE TABLE IF NOT EXISTS diary_entries (
 CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   entry_id INTEGER NOT NULL REFERENCES diary_entries(id),
-  r2_key TEXT NOT NULL,
-  og_r2_key TEXT,
+  kv_key TEXT NOT NULL,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

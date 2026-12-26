@@ -3,12 +3,24 @@ main = "src/index.js"
 compatibility_date = "2026-12-26"
 workers_dev = true
 
-# Phase 2: diary data in D1, photos in R2 (free tier).
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "kyou-no-ippai"
-# database_id = "<set after creation>"
-#
-# [[r2_buckets]]
-# binding = "PHOTOS"
-# bucket_name = "kyou-no-ippai-photos"
+# --- 親（デプロイ担当）へ: 下記2つのプレースホルダIDを、作成した
+# --- D1データベース / KVネームスペースの実IDに差し替えてからデプロイすること。
+# --- 差し替え前でもサイトはseedフォールバックで表示されるが、
+# --- D1/KV binding自体は実IDが無いとデプロイできない場合がある。
+
+# Diary data (Cloudflare D1, free tier)
+[[d1_databases]]
+binding = "DB"
+database_name = "kyou-no-ippai"
+database_id = "db950e67-aa68-456f-8674-a67fd48a8928"
+
+# Photo binaries + OGP derivatives (Cloudflare KV, free tier)
+# Keys: photo:{photoId}, og:{entryId}
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "5f0cab5fd8c640c5baf07526947a3082"
+
+# Local testing only: uncomment to allow writes without Cloudflare Access.
+# Never enable in production.
+# [vars]
+# ALLOW_UNAUTHENTICATED_WRITE = "1"
