@@ -6,8 +6,13 @@
 // If env.DB is not bound yet, falls back to the seed entries below so the
 // site never breaks during deploy ordering. Fixed cost: zero (free tiers).
 
-const SITE_NAME = "ラーメン偏愛ログ";
-const SITE_DESC = "今日の一杯に迷う人が、30秒で見つけて残せるメディア Vol.01九州エリア版";
+// Naming (owner decision 2026-12-27): the site as a whole carries the
+// media name; the diary feature inside it is 「ラーメン偏愛ログ」.
+const MEDIA_NAME = "今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア Vol.01九州エリア版";
+const MEDIA_NAME_MAIN = "今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア";
+const MEDIA_EDITION = "Vol.01九州エリア版";
+const DIARY_NAME = "ラーメン偏愛ログ";
+const SITE_DESC = "点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で、推し麺を記録するラーメンメディア。九州から開始。";
 const THEME_COLOR = "#ea580c";
 
 // Seed entries (original text from the Muse diary app, 2026-12-26).
@@ -208,7 +213,7 @@ async function isAuthorized(request, env) {
 async function handleLogin(request, env, origin) {
   if (!oauthConfigured(env)) {
     return new Response(layout({
-      title: `ログイン未設定｜${SITE_NAME}`,
+      title: `ログイン未設定｜${DIARY_NAME}`,
       description: SITE_DESC,
       ogImage: `${origin}/og/default.svg`,
       ogUrl: `${origin}/login`,
@@ -234,7 +239,7 @@ async function handleLogin(request, env, origin) {
 
 async function handleAuthCallback(request, env, origin, url) {
   const fail = (message, status = 403) => new Response(layout({
-    title: `ログインできませんでした｜${SITE_NAME}`,
+    title: `ログインできませんでした｜${DIARY_NAME}`,
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/login`,
@@ -288,13 +293,14 @@ async function handleAuthCallback(request, env, origin, url) {
 
 function renderLoginGuide(origin) {
   return layout({
-    title: `ログイン｜${SITE_NAME}`,
+    title: `ログイン｜${DIARY_NAME}`,
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/write`,
     noindex: true,
     body: `<p><a href="/">← 日記一覧へ</a></p>
-      <h1>日記を書くにはログインが必要です</h1>
+      <h1>🍜 ${DIARY_NAME}</h1>
+      <p><strong>日記を書くにはログインが必要です</strong></p>
       <p>入力フォームは管理者専用です。GitHubアカウントでログインしてください。</p>
       <p><a href="/login"><button type="button">GitHubでログイン</button></a></p>`,
   });
@@ -319,7 +325,7 @@ ${noindex ? '<meta name="robots" content="noindex">' : ""}
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="${esc(ogUrl)}">
 <meta property="og:type" content="article">
-<meta property="og:site_name" content="${SITE_NAME}">
+<meta property="og:site_name" content="${MEDIA_NAME}">
 <meta name="twitter:card" content="summary_large_image">
 <style>
 body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;margin:0;background:#fff8f0;color:#2b2118}
@@ -377,9 +383,11 @@ function renderTop(origin, entries, params) {
       <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
     </div>`).join("");
   const body = `
-    <h1>🍜 ${SITE_NAME}</h1>
+    <h1>🍜 ${MEDIA_NAME_MAIN}</h1>
+    <p class="muted">${MEDIA_EDITION}</p>
     <p>${SITE_DESC}</p>
-    <p class="muted">点数で店を裁かず、「また来たい」記憶で推し麺を記録します。</p>
+    <h2>🍜 ${DIARY_NAME}</h2>
+    <p class="muted">推し麺を記録する日記機能です。点数で店を裁かず、「また来たい」記憶で残します。</p>
     <form method="get" action="/">
       <label>検索<input name="q" value="${esc(q)}" placeholder="店名・キーワード"></label>
       <div class="row">
@@ -393,7 +401,7 @@ function renderTop(origin, entries, params) {
     ${cards || "<p>条件に合う日記がありません。</p>"}
     <p><a href="/write">＋ 今日の一杯を書く</a></p>`;
   return layout({
-    title: `${SITE_NAME}｜${SITE_DESC}`,
+    title: MEDIA_NAME,
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/`,
@@ -405,11 +413,11 @@ function renderDiary(origin, entry) {
   const url = `${origin}/diary/${entry.id}`;
   const desc = `${entry.hitokoto}（${entry.area}）`;
   const s = entry.scores || {};
-  const shareText = `${entry.hitokoto}\n${entry.shopName}｜${SITE_NAME}\n${url}`;
+  const shareText = `${entry.hitokoto}\n${entry.shopName}｜${DIARY_NAME}\n${url}`;
   const photos = (entry.photoIds || []).map((pid) =>
     `<img class="photo" src="/photos/${pid}.jpg" alt="${esc(entry.shopName)}の写真">`).join("");
   const body = `
-    <p><a href="/">← 日記一覧へ</a></p>
+    <p class="muted"><a href="/">トップ</a> ＞ ${DIARY_NAME}（日記）</p>
     <h1>${esc(entry.shopName)}${entry.isFavorite ? " ❤️" : ""}</h1>
     <p class="muted">${esc(entry.area)}｜${esc(entry.address)}｜訪問日 ${esc(entry.visitedOn)}｜${esc(entry.nickname)}の日記</p>
     ${photos}
@@ -431,7 +439,7 @@ function renderDiary(origin, entry) {
       <button class="sub" onclick="navigator.clipboard.writeText(${JSON.stringify(shareText)}).then(()=>this.textContent='紹介文をコピーしました')">紹介文をコピー</button>
     </p>`;
   return layout({
-    title: `${entry.shopName}｜${SITE_NAME}`,
+    title: `${entry.shopName}｜${DIARY_NAME}`,
     description: desc,
     ogImage: ogImageUrl(origin, entry),
     ogUrl: url,
@@ -447,7 +455,8 @@ function scoreSelect(name, label) {
 function renderWrite(origin, login) {
   const body = `
     <p><a href="/">← 日記一覧へ</a>${login ? `｜${esc(login)} でログイン中｜<a href="/logout">ログアウト</a>` : ""}</p>
-    <h1>＋ 今日の一杯を書く</h1>
+    <h1>🍜 ${DIARY_NAME}</h1>
+    <p><strong>＋ 今日の一杯を書く</strong></p>
     <div id="msg" class="card" style="display:none"></div>
     <label>ニックネーム<input id="nickname" value="リュウ"></label>
     <label>店名<input id="shopName" placeholder="例：一味ラーメン 久留米合川店"></label>
@@ -629,7 +638,7 @@ function renderWrite(origin, login) {
     }
     </script>`;
   return layout({
-    title: `今日の一杯を書く｜${SITE_NAME}`,
+    title: `今日の一杯を書く｜${DIARY_NAME}`,
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/write`,
@@ -640,8 +649,9 @@ function renderWrite(origin, login) {
 
 const DEFAULT_OG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
 <rect width="1200" height="630" fill="#fff8f0"/>
-<text x="600" y="300" font-size="72" text-anchor="middle" fill="#c2410c" font-family="sans-serif">🍜 ラーメン偏愛ログ</text>
-<text x="600" y="390" font-size="36" text-anchor="middle" fill="#2b2118" font-family="sans-serif">今日の一杯に迷う人が、30秒で見つけて残せるメディア</text>
+<text x="600" y="250" font-size="52" text-anchor="middle" fill="#c2410c" font-family="sans-serif">🍜 今日の一杯に迷う人が、</text>
+<text x="600" y="330" font-size="52" text-anchor="middle" fill="#c2410c" font-family="sans-serif">30秒で見つけて残せるラーメンメディア</text>
+<text x="600" y="420" font-size="36" text-anchor="middle" fill="#2b2118" font-family="sans-serif">Vol.01九州エリア版｜日記機能「ラーメン偏愛ログ」</text>
 </svg>`;
 
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
@@ -650,8 +660,8 @@ const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 </svg>`;
 
 const MANIFEST = {
-  name: SITE_NAME,
-  short_name: "偏愛ログ",
+  name: MEDIA_NAME,
+  short_name: "今日の一杯",
   description: SITE_DESC,
   start_url: "/",
   display: "standalone",
@@ -794,7 +804,7 @@ export default {
     const html = (body, status = 200) =>
       new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
     const notFound = () => html(layout({
-      title: `見つかりません｜${SITE_NAME}`,
+      title: `見つかりません｜${MEDIA_NAME_MAIN}`,
       description: SITE_DESC,
       ogImage: `${origin}/og/default.svg`,
       ogUrl: url.href,
