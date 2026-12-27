@@ -1,4 +1,4 @@
-// 今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア Vol.01九州エリア版
+// ラーメン地図 — 今日の一杯に迷う人が、30秒で見つけて残せる Vol.01九州エリア版
 // Cloudflare Worker: server-rendered diary pages with OGP, D1 data, KV photos,
 // /write input form (admin login via GitHub OAuth), PWA manifest.
 // Cloudflare Access was rejected: even its free plan requires a payment
@@ -6,13 +6,13 @@
 // If env.DB is not bound yet, falls back to the seed entries below so the
 // site never breaks during deploy ordering. Fixed cost: zero (free tiers).
 
-// Naming (owner decision 2026-12-27): the site as a whole carries the
-// media name; the diary feature inside it is 「ラーメン偏愛ログ」.
-const MEDIA_NAME = "今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア Vol.01九州エリア版";
-const MEDIA_NAME_MAIN = "今日の一杯に迷う人が、30秒で見つけて残せるラーメンメディア";
-const MEDIA_EDITION = "Vol.01九州エリア版";
+// Naming (owner decision 2026-12-27): media name is 「ラーメン地図」 with
+// subtitle; the diary feature inside it is 「ラーメン偏愛ログ」.
+const MEDIA_NAME = "ラーメン地図";
+const MEDIA_SUBTITLE = "今日の一杯に迷う人が、30秒で見つけて残せる Vol.01九州エリア版";
+const MEDIA_NAME_FULL = `${MEDIA_NAME}｜${MEDIA_SUBTITLE}`;
 const DIARY_NAME = "ラーメン偏愛ログ";
-const SITE_DESC = "点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で、推し麺を記録するラーメンメディア。九州から開始。";
+const SITE_DESC = "「そろそろお昼だ！この近辺のオススメラーメンは何かな？」に、他の人の公開日記からエリアごとに答えるメディア。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で選べる。九州から開始。";
 const THEME_COLOR = "#ea580c";
 
 // Seed entries (original text from the Muse diary app, 2026-12-26).
@@ -342,6 +342,11 @@ label{font-weight:600;font-size:14px}
 img.photo{width:100%;border-radius:16px;margin:8px 0}
 .thumb{width:100%;height:180px;object-fit:cover;border-radius:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+header.site{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between;border-bottom:2px solid #f0e2d0;padding-bottom:12px;margin-bottom:20px}
+header.site .logo{font-size:24px;font-weight:800;color:#c2410c;text-decoration:none}
+header.site nav{display:flex;gap:14px;flex-wrap:wrap}
+.banner{display:block;background:#ffedd5;border:1px solid #fed7aa;border-radius:16px;padding:16px;margin:16px 0;text-decoration:none;color:#2b2118}
+section{margin:28px 0}
 </style>
 </head>
 <body><main>${body}</main></body>
@@ -353,6 +358,66 @@ function ogImageUrl(origin, entry) {
     return `${origin}/og/${entry.id}.jpg?v=${encodeURIComponent(entry.updatedAt || "")}`;
   }
   return `${origin}/og/default.svg`;
+}
+
+
+function siteHeader() {
+  return `<header class="site">
+    <a class="logo" href="/">🍜 ${MEDIA_NAME}</a>
+    <nav>
+      <a href="/#areas">エリアで探す</a>
+      <a href="/diary-about">日記を書く（${DIARY_NAME}）</a>
+    </nav>
+  </header>`;
+}
+
+function diaryBanner() {
+  return `<a class="banner" href="/diary-about">
+    <strong>🍜 ${DIARY_NAME} — あなたの推し麺を記録しよう</strong><br>
+    <span class="muted">日記の活用説明と書き方はこちら。写真と決め手で30秒から残せます。</span>
+  </a>`;
+}
+
+function renderDiaryAbout(origin) {
+  const body = `
+    ${siteHeader()}
+    <h1>🍜 ${DIARY_NAME}</h1>
+    <p><strong>あなたの「好き」を資産に変える、ラーメン日記機能です。</strong></p>
+    <section>
+      <h2>日記のメリット</h2>
+      <ul>
+        <li>自分の推し麺を記録して育てられる。次に迷ったとき、自分の「また来たい」が答えになる</li>
+        <li>スマホに眠るラーメン写真が、自分のラーメン史になる</li>
+        <li>公開日記は、誰かの「今日の一杯」を決める助けになる</li>
+        <li>推しの店への「好き」の記録が、本当に愛される店を守ることにつながる</li>
+      </ul>
+    </section>
+    <section>
+      <h2>書き方は30秒から</h2>
+      <p>写真と決め手（ひとこと）だけでも残せます。店名を入れれば住所は候補からワンタッチ。駐車場・子連れなどの条件と、スープ・麺・具材・居心地・また来たい度の5軸で、後から探しやすい記録になります。点数で店を裁くためではなく、自分の好みを覚えるための記録です。</p>
+    </section>
+    <section>
+      <h2>はじめ方</h2>
+      <ol>
+        <li>この説明を読む</li>
+        <li>日記を書いてみる</li>
+        <li>メンバー登録する</li>
+        <li>ユーザー用画面で自分の日記を育てる</li>
+      </ol>
+      <p class="row">
+        <a href="/login"><button type="button">日記を書いてみる</button></a>
+        <button type="button" class="sub" disabled>メンバー登録は準備中</button>
+      </p>
+      <p class="muted">現在は管理者ログインで書く段階です。メンバー登録とユーザー用画面は準備中です。</p>
+    </section>
+    <p><a href="/">← ${MEDIA_NAME}トップへ</a></p>`;
+  return layout({
+    title: `${DIARY_NAME}とは｜${MEDIA_NAME}`,
+    description: `${DIARY_NAME}は、推し麺を写真と決め手で30秒から記録できる日記機能です。`,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/diary-about`,
+    body,
+  });
 }
 
 function renderTop(origin, entries, params) {
@@ -374,34 +439,64 @@ function renderTop(origin, entries, params) {
     return true;
   });
   const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)}</option>`;
-  const cards = filtered.map((e) => `
+  const card = (e) => `
     <div class="card">
       ${e.topPhotoId ? `<a href="/diary/${e.id}"><img class="thumb" src="/photos/${e.topPhotoId}.jpg" alt="${esc(e.shopName)}のトップ写真"></a>` : ""}
       <a href="/diary/${e.id}"><strong>${esc(e.shopName)}</strong></a>${e.isFavorite ? " ❤️" : ""}
       <div class="muted">${esc(e.area)}｜${esc(e.nickname)}の日記｜${esc(e.visitedOn)}</div>
       <p>${esc(e.hitokoto)}</p>
       <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
-    </div>`).join("");
+      <div>${(e.conditions || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+    </div>`;
+  // Group public diaries by area (prefecture / city) for browsing by region.
+  const byArea = new Map();
+  for (const e of filtered) {
+    const key = e.area || "エリア未設定";
+    if (!byArea.has(key)) byArea.set(key, []);
+    byArea.get(key).push(e);
+  }
+  const areaSections = [...byArea.entries()].map(([areaName, list]) => `
+    <h3>📍 ${esc(areaName)}</h3>
+    ${list.map(card).join("")}`).join("");
   const body = `
-    <h1>🍜 ${MEDIA_NAME_MAIN}</h1>
-    <p class="muted">${MEDIA_EDITION}</p>
-    <p>${SITE_DESC}</p>
-    <h2>🍜 ${DIARY_NAME}</h2>
-    <p class="muted">推し麺を記録する日記機能です。点数で店を裁かず、「また来たい」記憶で残します。</p>
-    <form method="get" action="/">
-      <label>検索<input name="q" value="${esc(q)}" placeholder="店名・キーワード"></label>
-      <div class="row">
-        <label style="flex:1">エリア<select name="area"><option value="">すべて</option>${areas.map((a) => opt(a, area)).join("")}</select></label>
-        <label style="flex:1">味・タグ<select name="tag"><option value="">すべて</option>${tags.map((t) => opt(t, tag)).join("")}</select></label>
-      </div>
-      <label><input type="checkbox" name="favorite" value="1"${fav ? " checked" : ""} style="width:auto"> お気に入りだけ</label>
-      <p><button type="submit">絞り込む</button> <a href="/">リセット</a></p>
-    </form>
-    <p class="muted">${filtered.length}件</p>
-    ${cards || "<p>条件に合う日記がありません。</p>"}
-    <p><a href="/write">＋ 今日の一杯を書く</a></p>`;
+    ${siteHeader()}
+    <h1>🍜 ${MEDIA_NAME}</h1>
+    <p class="muted">${MEDIA_SUBTITLE}</p>
+    <section>
+      <h2>このメディアの目的と価値</h2>
+      <p><strong>「そろそろお昼だ！この近辺のオススメラーメンは何かな？」</strong></p>
+      <p>${MEDIA_NAME}は、その問いに他の人の公開日記からエリアごとに答えるメディアです。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で、今日の一杯を30秒で決められます。</p>
+    </section>
+    <section>
+      <h2>日記を書くメリット</h2>
+      <ul>
+        <li>自分の推し麺を記録して育てられる</li>
+        <li>写真が自分のラーメン史になる</li>
+        <li>公開日記が、誰かの今日の一杯の助けになる</li>
+        <li>推しの店を守ることにつながる</li>
+      </ul>
+      ${diaryBanner()}
+    </section>
+    <section>
+      <h2>目指すビジョンと理念</h2>
+      <p>本当に愛される独立店が生き残り、食べる人と作る人が健康的に繋がり、地域のラーメン文化が未来へ残ること。広告ランキングや匿名の誹謗中傷に頼らず、「好き」の記録で店と人を繋ぐメディアを目指します。</p>
+    </section>
+    <section id="areas">
+      <h2>エリアで探す — 地域ごとの公開日記</h2>
+      <form method="get" action="/">
+        <label>検索<input name="q" value="${esc(q)}" placeholder="店名・キーワード"></label>
+        <div class="row">
+          <label style="flex:1">エリア<select name="area"><option value="">すべて</option>${areas.map((a) => opt(a, area)).join("")}</select></label>
+          <label style="flex:1">味・タグ<select name="tag"><option value="">すべて</option>${tags.map((t) => opt(t, tag)).join("")}</select></label>
+        </div>
+        <label><input type="checkbox" name="favorite" value="1"${fav ? " checked" : ""} style="width:auto"> お気に入りだけ</label>
+        <p><button type="submit">絞り込む</button> <a href="/">リセット</a></p>
+      </form>
+      <p class="muted">${filtered.length}件</p>
+      ${areaSections || "<p>条件に合う公開日記がありません。</p>"}
+    </section>`;
   return layout({
-    title: MEDIA_NAME,
+    title: MEDIA_NAME_FULL,
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/`,
@@ -437,7 +532,8 @@ function renderDiary(origin, entry) {
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
       <button class="sub" onclick="navigator.clipboard.writeText(${JSON.stringify(shareText)}).then(()=>this.textContent='紹介文をコピーしました')">紹介文をコピー</button>
-    </p>`;
+    </p>
+    ${diaryBanner()}`;
   return layout({
     title: `${entry.shopName}｜${DIARY_NAME}`,
     description: desc,
@@ -649,8 +745,8 @@ function renderWrite(origin, login) {
 
 const DEFAULT_OG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
 <rect width="1200" height="630" fill="#fff8f0"/>
-<text x="600" y="250" font-size="52" text-anchor="middle" fill="#c2410c" font-family="sans-serif">🍜 今日の一杯に迷う人が、</text>
-<text x="600" y="330" font-size="52" text-anchor="middle" fill="#c2410c" font-family="sans-serif">30秒で見つけて残せるラーメンメディア</text>
+<text x="600" y="250" font-size="72" text-anchor="middle" fill="#c2410c" font-family="sans-serif">🍜 ラーメン地図</text>
+<text x="600" y="340" font-size="40" text-anchor="middle" fill="#c2410c" font-family="sans-serif">今日の一杯に迷う人が、30秒で見つけて残せる</text>
 <text x="600" y="420" font-size="36" text-anchor="middle" fill="#2b2118" font-family="sans-serif">Vol.01九州エリア版｜日記機能「ラーメン偏愛ログ」</text>
 </svg>`;
 
@@ -660,8 +756,8 @@ const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
 </svg>`;
 
 const MANIFEST = {
-  name: MEDIA_NAME,
-  short_name: "今日の一杯",
+  name: MEDIA_NAME_FULL,
+  short_name: MEDIA_NAME,
   description: SITE_DESC,
   start_url: "/",
   display: "standalone",
@@ -804,7 +900,7 @@ export default {
     const html = (body, status = 200) =>
       new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8" } });
     const notFound = () => html(layout({
-      title: `見つかりません｜${MEDIA_NAME_MAIN}`,
+      title: `見つかりません｜${MEDIA_NAME}`,
       description: SITE_DESC,
       ogImage: `${origin}/og/default.svg`,
       ogUrl: url.href,
@@ -856,6 +952,8 @@ export default {
       const entries = await listEntries(env);
       return html(renderTop(origin, entries, url.searchParams));
     }
+
+    if (url.pathname === "/diary-about") return html(renderDiaryAbout(origin));
 
     if (url.pathname === "/login") return handleLogin(request, env, origin);
 
