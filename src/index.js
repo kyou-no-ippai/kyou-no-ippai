@@ -4305,6 +4305,7 @@ header.site nav a.contact-link{font-size:12.5px;border:1px solid var(--line);bac
 .beta-notice .pwa-install-guide{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 18px;font-size:14.5px;color:var(--ink-soft)}
 .beta-notice .pwa-install-guide ol{margin:8px 0;padding-left:1.4em}
 .beta-notice .pwa-install-guide li{margin:.3em 0}
+.beta-notice .pwa-share-hint{flex-basis:100%;font-size:13px;color:var(--ink-soft);margin:0}
 .beta-notice .pwa-safari-warning{color:var(--shu-dark);font-weight:700}
 .hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}
 .legal h2{margin-top:38px}
@@ -4454,22 +4455,42 @@ if ("serviceWorker" in navigator) {
     }
   });
   var deferred = null;
-  // The install control is a <details> summary, so tapping it always
-  // expands the step-by-step guide (iOS has no install prompt API).
-  // When Chrome offers a real install prompt, intercept the tap and
-  // show that instead.
+  // The install control is a <details> summary, so tapping it can
+  // expand the step-by-step guide as a fallback. On iPhone/iPad Safari,
+  // open the share sheet directly instead (the user picks
+  // "ホーム画面に追加" there); on Android/Chrome, show the real
+  // install prompt when offered.
   document.querySelectorAll(".pwa-install-btn").forEach(function (btn) {
     btn.addEventListener("click", function (e) {
-      if (!deferred) return; // let the guide expand/collapse
-      e.preventDefault();
-      var promptEvent = deferred;
-      deferred = null;
-      promptEvent.prompt();
-      promptEvent.userChoice.then(function (choice) {
-        if (choice && choice.outcome === "accepted") {
-          boxes.forEach(function (b) { b.style.display = "none"; });
-        }
-      }).catch(function () {});
+      var details = btn.closest ? btn.closest(".pwa-install-details") : null;
+      if (deferred) {
+        e.preventDefault();
+        var promptEvent = deferred;
+        deferred = null;
+        promptEvent.prompt();
+        promptEvent.userChoice.then(function (choice) {
+          if (choice && choice.outcome === "accepted") {
+            boxes.forEach(function (b) { b.style.display = "none"; });
+          }
+        }).catch(function () {});
+        return;
+      }
+      if (isIOS && !needsSafari && navigator.share) {
+        // Already expanded (fallback guide showing): let it collapse.
+        if (details && details.open) return;
+        e.preventDefault();
+        var box = btn.closest ? btn.closest(".pwa-install") : null;
+        var hint = box ? box.querySelector(".pwa-share-hint") : null;
+        if (hint) hint.hidden = false;
+        navigator.share({ title: document.title, url: location.href })
+          .catch(function () {
+            // Cancelled or unavailable: fall back to the step guide.
+            if (details) details.open = true;
+          });
+        return;
+      }
+      // Otherwise let the guide expand/collapse (in-app browsers keep
+      // the Safari guidance, Android without a prompt keeps steps).
     });
   });
   window.addEventListener("beforeinstallprompt", function (e) {
@@ -4619,6 +4640,7 @@ function betaNotice() {
           <p class="muted">追加すると、ホーム画面のアイコンからアプリのように開けます。</p>
         </div>
       </details>
+      <p class="pwa-share-hint" hidden>共有シートで「ホーム画面に追加」を選んでください</p>
     </div>
   </div>`;
 }
