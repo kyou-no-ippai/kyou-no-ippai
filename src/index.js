@@ -4041,8 +4041,11 @@ function oauthConfigured(env) {
   );
 }
 
-function adminLogin(env) {
-  return (env && env.ADMIN_GITHUB_LOGIN) || "kyou-no-ippai";
+function adminLogins(env) {
+  return ((env && env.ADMIN_GITHUB_LOGIN) || "kyou-no-ippai").split(",").map((v) => v.trim()).filter(Boolean);
+}
+function isAdminLogin(env, login) {
+  return adminLogins(env).includes(login);
 }
 
 const b64urlEncode = (bytes) =>
@@ -4107,7 +4110,7 @@ async function sessionLogin(request, env) {
 
 async function isAuthorized(request, env) {
   if (env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1") return true;
-  return (await sessionLogin(request, env)) === adminLogin(env);
+  return isAdminLogin(env, await sessionLogin(request, env));
 }
 
 async function handleLogin(request, env, origin) {
@@ -4180,7 +4183,7 @@ async function handleAuthCallback(request, env, origin, url) {
   });
   const user = await userRes.json().catch(() => ({}));
   if (!user.login) return fail("GitHubユーザー情報を取得できませんでした。", 502);
-  if (user.login !== adminLogin(env)) {
+  if (!isAdminLogin(env, user.login)) {
     return fail(`このアカウント（${user.login}）には管理者権限がありません。`);
   }
 
@@ -4989,7 +4992,7 @@ export default {
 
     if (url.pathname === "/write") {
       const login = await sessionLogin(request, env);
-      if (login !== adminLogin(env) &&
+      if (!isAdminLogin(env, login) &&
           !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
         return html(renderLoginGuide(origin));
       }
