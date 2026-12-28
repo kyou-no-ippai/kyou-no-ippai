@@ -4225,6 +4225,11 @@ function layout({ title, description, ogImage, ogUrl, body, noindex = false, nar
 ${gaTag}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="${MEDIA_NAME}">
 ${noindex ? '<meta name="robots" content="noindex">' : ""}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
@@ -4268,6 +4273,9 @@ header.site nav a.contact-link{font-size:12.5px;border:1px solid var(--line);bac
 .beta-notice{border:1px solid #e8cdbd;background:#fdf3ec;border-radius:6px;padding:16px 20px;margin:22px 0;display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
 .beta-notice p{margin:0}
 .beta-notice .beta-label{font-size:11px;letter-spacing:.3em;color:var(--shu);font-weight:700}
+.beta-notice .pwa-install{flex-basis:100%;border-top:1px dashed #e8cdbd;padding-top:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.beta-notice .pwa-install p{font-size:14px;color:var(--ink-soft)}
+.beta-notice .pwa-install .pwa-ios-guide{display:none}
 .hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}
 .legal h2{margin-top:38px}
 .legal li{margin:.35em 0}
@@ -4371,7 +4379,48 @@ footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(-
   <nav><a href="/contact">お問い合わせ</a><a href="/terms">免責事項</a><a href="/privacy">プライバシーポリシー</a></nav>
   <p>掲載している日記は、書いた人の個人的な記録です。★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。ご来店前に店舗の公式情報をご確認ください。掲載内容に誤りがある場合は、確認のうえ訂正します。</p>
 </footer>
-</main></body>
+</main>
+<script>
+// PWA: register the service worker (app shell cache / offline display).
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js").catch(function () {});
+  });
+}
+// PWA install guide (shown in the beta notice box).
+(function () {
+  var boxes = document.querySelectorAll(".pwa-install");
+  if (!boxes.length) return;
+  var standalone = window.matchMedia("(display-mode: standalone)").matches
+    || window.navigator.standalone === true;
+  if (standalone) { boxes.forEach(function (b) { b.style.display = "none"; }); return; }
+  var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (isIOS) {
+    document.querySelectorAll(".pwa-ios-guide").forEach(function (el) { el.style.display = "block"; });
+  }
+  var deferred = null;
+  window.addEventListener("beforeinstallprompt", function (e) {
+    e.preventDefault();
+    deferred = e;
+    document.querySelectorAll(".pwa-install-btn").forEach(function (btn) {
+      btn.hidden = false;
+      btn.addEventListener("click", function () {
+        if (!deferred) return;
+        deferred.prompt();
+        deferred.userChoice.then(function () {
+          deferred = null;
+          document.querySelectorAll(".pwa-install-btn").forEach(function (b) { b.hidden = true; });
+        });
+      });
+    });
+  });
+  window.addEventListener("appinstalled", function () {
+    boxes.forEach(function (b) { b.style.display = "none"; });
+  });
+})();
+</script>
+</body>
 </html>`;
 }
 
@@ -4406,6 +4455,11 @@ function betaNotice() {
     <p><span class="beta-label">β版</span><br><strong>β版として公開中です。どんどんご意見やご感想などお送りください。</strong><br>
     <span class="muted">使いにくいところ、載せてほしいエリア、掲載内容の訂正など、どんなことでも歓迎します。</span></p>
     <a class="btn sub" href="/contact">ご意見を送る</a>
+    <div class="pwa-install">
+      <p><strong>スマホにアプリとして入れる</strong>と、ホーム画面からすぐ開けて使い勝手を試せます。</p>
+      <button type="button" class="pwa-install-btn" hidden>アプリをインストール</button>
+      <p class="pwa-ios-guide">iPhoneの方は、Safariの共有ボタン（□に↑）→「ホーム画面に追加」を選んでください。</p>
+    </div>
   </div>`;
 }
 
@@ -4853,12 +4907,98 @@ const MANIFEST = {
   name: MEDIA_NAME_FULL,
   short_name: MEDIA_NAME,
   description: SITE_DESC,
+  id: "/",
   start_url: "/",
+  scope: "/",
+  lang: "ja",
   display: "standalone",
   background_color: "#f6f1e7",
   theme_color: THEME_COLOR,
-  icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
+  icons: [
+    { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+    { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
+    { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
+  ],
 };
+
+// PWA icons live in the GitHub repo (images/) and are proxied by the
+// Worker so the manifest can reference same-origin URLs.
+const ICON_PNG_URLS = {
+  "/icon-192.png": "https://raw.githubusercontent.com/kyou-no-ippai/kyou-no-ippai/main/images/icon-192.png",
+  "/icon-512.png": "https://raw.githubusercontent.com/kyou-no-ippai/kyou-no-ippai/main/images/icon-512.png",
+};
+
+// Service worker: caches the app shell so the installed app opens
+// offline. Pages are network-first (fresh content online, cached copy
+// offline); static assets are cache-first. API, admin, auth and form
+// pages are never cached. Bump CACHE_NAME when the shell changes.
+const SW_JS = `
+const CACHE_NAME = "ramen-map-v1";
+const SHELL = ["/", "/diary-about", "/icon.svg", "/icon-192.png",
+  "/icon-512.png", "/hero.jpg", "/manifest.webmanifest", "/og/default.svg"];
+const NEVER_CACHE = ["/api/", "/admin/", "/write", "/login", "/logout",
+  "/auth/", "/contact", "/sw.js"];
+
+self.addEventListener("install", function (event) {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(function (cache) {
+      return Promise.all(SHELL.map(function (path) {
+        return cache.add(path).catch(function () {});
+      }));
+    }).then(function () { return self.skipWaiting(); })
+  );
+});
+
+self.addEventListener("activate", function (event) {
+  event.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(keys.filter(function (k) { return k !== CACHE_NAME; })
+        .map(function (k) { return caches.delete(k); }));
+    }).then(function () { return self.clients.claim(); })
+  );
+});
+
+self.addEventListener("fetch", function (event) {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (NEVER_CACHE.some(function (p) { return url.pathname.startsWith(p); })) return;
+
+  const isStatic = SHELL.includes(url.pathname)
+    || url.pathname.startsWith("/photos/");
+  if (isStatic && event.request.mode !== "navigate") {
+    // Cache-first for icons / hero / photos (photos are immutable).
+    event.respondWith(
+      caches.match(event.request).then(function (hit) {
+        if (hit) return hit;
+        return fetch(event.request).then(function (res) {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(function (c) { c.put(event.request, copy); });
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Pages: network-first, fall back to the cached copy (then the shell)
+  // when offline.
+  event.respondWith(
+    fetch(event.request).then(function (res) {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then(function (c) { c.put(event.request, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return caches.match(event.request).then(function (hit) {
+        return hit || caches.match("/");
+      });
+    })
+  );
+});
+`;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -5451,6 +5591,25 @@ export default {
     if (url.pathname === "/manifest.webmanifest") {
       return new Response(JSON.stringify(MANIFEST), {
         headers: { "content-type": "application/manifest+json; charset=utf-8" },
+      });
+    }
+    if (url.pathname === "/sw.js") {
+      return new Response(SW_JS, {
+        headers: {
+          "content-type": "application/javascript; charset=utf-8",
+          "cache-control": "no-cache",
+          "service-worker-allowed": "/",
+        },
+      });
+    }
+    if (ICON_PNG_URLS[url.pathname]) {
+      const upstream = await fetch(ICON_PNG_URLS[url.pathname]);
+      if (!upstream.ok) return notFound();
+      return new Response(upstream.body, {
+        headers: {
+          "content-type": "image/png",
+          "cache-control": "public, max-age=604800",
+        },
       });
     }
     if (url.pathname === "/icon.svg") {
