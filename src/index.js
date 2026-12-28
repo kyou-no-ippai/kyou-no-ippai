@@ -4291,6 +4291,13 @@ a.card:hover{text-decoration:none;box-shadow:0 8px 24px rgba(33,28,22,.12);trans
 .area-head h3{margin:0;font-size:22px;letter-spacing:.08em}
 .area-head .count{color:var(--muted);font-size:13px}
 .area-head::after{content:"";flex:1;border-top:1px solid var(--line)}
+.city-head{display:flex;align-items:baseline;gap:10px;margin:24px 0 12px}
+.city-head h4{margin:0;font-family:var(--serif);font-size:17px;letter-spacing:.06em;color:var(--ink-soft)}
+.city-head .count{color:var(--muted);font-size:12.5px}
+.coming-soon{border:1px dashed #cbb894;background:#fbf6ea;border-radius:6px;padding:28px 24px;text-align:center}
+.coming-soon .cs-label{font-size:12px;letter-spacing:.34em;color:var(--shu);margin:0 0 8px}
+.coming-soon .cs-text{font-family:var(--serif);font-size:19px;letter-spacing:.06em;margin:0;color:var(--ink-soft)}
+.coming-soon .cs-sub{font-size:13px;color:var(--muted);margin:8px 0 0}
 .tag{display:inline-block;border:1px solid var(--line);background:#fbf7ee;color:var(--ink-soft);border-radius:999px;padding:1px 11px;margin:2px 2px 2px 0;font-size:12.5px}
 .tag.cond{border-color:#e8cdbd;color:var(--shu-dark);background:#fdf3ec}
 /* banner / buttons */
@@ -4448,16 +4455,52 @@ function renderTop(origin, entries, params) {
         <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(e.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
       </div>
     </a>`;
-  // Group public diaries by area (prefecture / city) for browsing by region.
-  const byArea = new Map();
+  // Group public diaries by prefecture (fixed order), then by city/area.
+  // Prefectures with no diaries show a Coming Soon block, but only when
+  // no search/filter is active.
+  const PREFECTURE_ORDER = ["熊本県", "福岡県", "大分県", "長崎県", "佐賀県", "鹿児島県"];
+  const prefectureOf = (e) => {
+    const hay = `${e.area || ""} ${e.address || ""}`;
+    return PREFECTURE_ORDER.find((p) => hay.includes(p))
+      || (hay.match(/[^\s〒0-9０-９]{2,4}[都道府県]/) || [])[0]
+      || "その他のエリア";
+  };
+  const cityOf = (e, pref) => {
+    const area = (e.area || "").trim();
+    if (!area) return "市区町村未設定";
+    return area.startsWith(pref) ? area.slice(pref.length) || area : area;
+  };
+  const isFiltering = Boolean(q || area || tag || fav);
+  const byPrefecture = new Map();
   for (const e of filtered) {
-    const key = e.area || "エリア未設定";
-    if (!byArea.has(key)) byArea.set(key, []);
-    byArea.get(key).push(e);
+    const pref = prefectureOf(e);
+    if (!byPrefecture.has(pref)) byPrefecture.set(pref, new Map());
+    const byCity = byPrefecture.get(pref);
+    const city = cityOf(e, pref);
+    if (!byCity.has(city)) byCity.set(city, []);
+    byCity.get(city).push(e);
   }
-  const areaSections = [...byArea.entries()].map(([areaName, list]) => `
-    <div class="area-head"><h3>${esc(areaName)}</h3><span class="count">公開日記 ${list.length}件</span></div>
+  const prefectureNames = [
+    ...PREFECTURE_ORDER.filter((p) => !isFiltering || byPrefecture.has(p)),
+    ...[...byPrefecture.keys()].filter((p) => !PREFECTURE_ORDER.includes(p)),
+  ];
+  const areaSections = prefectureNames.map((pref) => {
+    const byCity = byPrefecture.get(pref);
+    const total = byCity ? [...byCity.values()].reduce((n, list) => n + list.length, 0) : 0;
+    const head = `<div class="area-head"><h3>${esc(pref)}</h3><span class="count">公開日記 ${total}件</span></div>`;
+    if (!byCity) {
+      return `${head}
+    <div class="coming-soon">
+      <p class="cs-label">COMING SOON</p>
+      <p class="cs-text">${esc(pref)}の公開日記、待ってます！</p>
+      <p class="cs-sub">このエリアの一杯の記録が、ここに並ぶ予定です。</p>
+    </div>`;
+    }
+    const citySections = [...byCity.entries()].map(([city, list]) => `
+    <div class="city-head"><h4>${esc(city)}</h4><span class="count">${list.length}件</span></div>
     <div class="grid">${list.map(card).join("")}</div>`).join("");
+    return head + citySections;
+  }).join("");
   const body = `
     ${siteHeader()}
     <div class="hero">
