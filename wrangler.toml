@@ -31,7 +31,7 @@ id = "5f0cab5fd8c640c5baf07526947a3082"
 #     Variables and Secrets > Add > Secret). Never commit the secret.
 [vars]
 GITHUB_CLIENT_ID = "Ov23lira0cNlsVlNMUMY"
-ADMIN_GITHUB_LOGIN = "kyou-no-ippai"
+ADMIN_GITHUB_LOGIN = "kyou-no-ippai,Takkey55"
 # Google Analytics 4 measurement ID (public, safe to commit).
 # Uncomment and set once the GA4 property exists; until then no tag is emitted.
 GA_MEASUREMENT_ID = "G-4Y0CF6K7DB"
