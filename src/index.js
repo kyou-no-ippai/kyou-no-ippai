@@ -4907,6 +4907,171 @@ async function handleApi(request, env, url) {
   return json({ error: "not found" }, 404);
 }
 
+
+// ---- Admin import: seed2 (10 entries, fixed IDs 3-12) --------------------
+// Source: seed2.sql. INSERT OR IGNORE, so re-running is safe (existing IDs
+// are skipped). Admin login required. Photos are fetched per entry from
+// GitHub raw (images/entry{ID}.jpg) and stored like /api/entries photos:
+// photos row + KV "photo:{photoId}", top_photo_id, and KV "og:{entryId}".
+// Entries that already have photos are left untouched; a failed photo fetch
+// leaves the text entry registered and is reported in the result.
+const SEED2_STATEMENTS = [
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (3, 'リュウ', 'ラーメン陽向 嘉島本店', '熊本県上益城郡嘉島町', '熊本県上益城郡嘉島町鯰1804-1', '2026-08-09', '海苔ラーメン＋ごはん', '熊本で味わえる至高の呼び戻し豚骨と最高級海苔の衝撃', '熊本にいながら本格的な佐賀・久留米系の呼び戻し豚骨が堪能できる名店。スープをひと口すすると、豚骨の深い旨味がぐわっと広がるのに、不思議なほど臭みがなく後味はスッキリしていてレンゲが止まらない。特に名物の佐賀県産一番海苔をスープに浸して麺やご飯と巻いて食べると、磯の香りと濃厚な豚骨が口の中で溶け合って最高のご褒美になる。チャーシューも柔らかく、最初から最後まで完成度の高さを感じさせる一杯。', '卓上の無料ピリ辛もやしや高菜を途中で投入して味変するのが鉄板。海苔はスープをたっぷり吸わせて白ご飯を巻くべし。',
+   '["豚骨", "呼び戻し", "佐賀ラーメン", "濃厚", "海苔"]', '["駐車場あり", "カウンターあり", "テーブル席あり", "家族連れOK"]', '{"soup": 5, "noodle": 4, "toppings": 5, "hospitality": 4, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (4, 'リュウ', '支那そば北熊 総本店', '熊本県熊本市北区', '熊本県熊本市北区楠1-12-48', '2026-08-23', '北熊支那そば（チャーシューメン）', '豚骨王国・熊本で30年以上愛される唯一無二の鶏白湯', '熊本といえば豚骨という常識を気持ちよく裏切ってくれる、鶏と野菜ベースの老舗。クリーミーで甘みのあるミルキーなスープに背脂のコクが重なり、優しさとパンチが絶妙に同居している。卵を練り込んだモチモチの中太ちぢれ麺がスープをしっかり持ち上げてくれて、食べ応えも抜群。丼のふちを彩る薄切りの柔らかなチャーシューも見た目のインパクト通り絶品で、気づけばスープまで完飲してしまった。', 'まずはそのまま鶏と野菜の甘みを楽しみ、中盤から卓上の「にんにく醤油」や自家製辛ダレを少しずつ足してキレを出すのが通の食べ方。',
+   '["鶏白湯", "背脂", "ちぢれ麺", "老舗", "非豚骨"]', '["駐車場あり", "座敷あり", "家族連れOK", "テーブル席あり"]', '{"soup": 5, "noodle": 5, "toppings": 5, "hospitality": 4, "repeat": 4}', 1, 0, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (5, 'リュウ', '玉名拉麺 千龍', '熊本県玉名市', '熊本県玉名市高瀬下町468', '2026-09-06', 'ラーメン＋五目やきめし', '香ばしい焦がしニンニクチップが炸裂する玉名の王道', '行列必至の玉名ラーメン代表格。提供直前に「ニンニク入れますか？」と聞いてくれるあの瞬間からテンションが上がる。まろやかでコク深い濃厚豚骨スープに、香ばしく揚げられたニンニクチップが溶け込むと、一気に中毒性のある香りと旨味へ昇華する。中細麺との絡みも申し分ない。そして忘れてはいけないのがサイドの五目やきめし。ボリューム満点で香ばしく、ラーメンのスープと交互に頬張る幸福感はここならでは。', '「ニンニクチップあり」一択！最初はチップを混ぜずに豚骨の素の旨味を味わい、徐々に崩しながら香ばしさを広げる。やきめしは量が多いのでお腹を空かせて行くこと。',
+   '["玉名ラーメン", "豚骨", "焦がしニンニク", "行列店", "やきめし"]', '["駐車場あり", "カウンターあり", "テーブル席あり", "家族連れOK"]', '{"soup": 5, "noodle": 4, "toppings": 4, "hospitality": 4, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (6, 'リュウ', 'おちかラーメン', '熊本県上益城郡山都町', '熊本県上益城郡山都町下市5', '2026-09-20', '特製ラーメン', '山都町まで車を走らせる価値がある、人情と王道熊本ラーメン', '山あいの町に佇む、地元民にも遠方のラーメン好きにも愛され続ける隠れた名店。昔ながらの熊本ラーメンの王道を行く一杯は、しっかりとした旨味とコクがありながら、不思議としつこさがなく最後の一滴まで美味しく飲み干せる。厚みがあって食べ応えのあるチャーシューや具材のボリューム感も嬉しく、コストパフォーマンスの高さに驚かされる。何よりお店の温かい雰囲気と気さくな接客に心がほぐれ、「また必ず来よう」と思わせてくれる名店。', 'ドライブがてら少し早めの時間帯に訪問するのがおすすめ。特製ラーメンは具材が豪華なので、お腹に余裕があればぜひ特製を。',
+   '["熊本ラーメン", "豚骨", "老舗", "隠れた名店", "コスパ最高"]', '["駐車場あり", "地元密着", "家族連れOK", "アットホーム"]', '{"soup": 5, "noodle": 4, "toppings": 5, "hospitality": 5, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (7, 'リュウ', '天外天 熊本駅店', '熊本県熊本市西区', '熊本県熊本市西区春日3-15-30 肥後よかモン市場', '2026-10-04', 'ラーメン（辛口／またはノーマル）', '丼を覆う焙煎ニンニクパウダーの衝撃と、意外なほどのキレの良さ', '熊本駅ナカでいつでも本格派が味わえる行列店。着丼した瞬間に立ち上る、たっぷりの焙煎ニンニクパウダーの香ばしさに食欲が一気に爆発する。見た目はかなりヘビーに見えるが、豚骨と鶏ガラを合わせたスープ自体は臭みがなく驚くほどクリアで飲みやすい。細めの麺にニンニクとスープがしっかり絡み、スルスルと箸が進む。出張や移動の合間にサクッとこのクオリティが食べられる立地も含めて、熊本に来たら外せない一杯。', '卓上の「ニンニクの醤油漬け」を途中で少し加えると、旨味とパンチがさらに一段階跳ね上がる。予定が許すならぜひ試してほしい。',
+   '["熊本ラーメン", "ニンニク", "豚骨鶏ガラ", "駅ナカ", "行列店"]', '["駅直結", "カウンターあり", "一人でも入りやすい", "クレジットカード可"]', '{"soup": 4, "noodle": 4, "toppings": 4, "hospitality": 4, "repeat": 4}', 1, 0, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (8, 'リュウ', '博多一双 博多駅東本店', '福岡県福岡市博多区', '福岡県福岡市博多区博多駅東3-1-6', '2026-10-18', '味玉ラーメン＋まかない丼', '「豚骨カプチーノ」の異名は伊達じゃない、圧倒的クリーミー泡系', '店の外まで漂う強烈な豚骨の香りに期待が高まる超人気店。目の前に現れた一杯は、きめ細やかな泡でびっしりと覆われたまさに「豚骨カプチーノ」。ひと口飲めば、骨の髄まで炊き出したような濃厚な旨味とクリーミーな口当たりが押し寄せ、平打ち気味の細麺がスープを余すことなく絡め取ってくる。行列は覚悟の上だが、ひと口すすった瞬間に「並んで本当に良かった」と納得させられる圧巻のパワーがある。', 'まずはカタ麺で泡のクリーミーさを堪能。替玉のタイミングで卓上の辛子高菜や生ニンニク、白しょうがを投入すると、濃厚スープがキリッと引き締まって二度美味しい。',
+   '["博多ラーメン", "泡系", "豚骨カプチーノ", "濃厚豚骨", "行列店"]', '["駅近", "カウンターあり", "テーブル席あり", "食券制"]', '{"soup": 5, "noodle": 5, "toppings": 4, "hospitality": 4, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (9, 'リュウ', '博多一幸舎 総本店', '福岡県福岡市博多区', '福岡県福岡市博多区博多駅前3-23-12', '2026-11-01', '味玉ラーメン＋半チャーハン', '元祖泡系の矜持を感じる、濃厚さとキレが同居する王道博多豚骨', '博多駅から徒歩圏内にある元祖泡系の総本山。きめ細かい脂泡が浮かぶスープは、豚骨本来のワイルドな旨味とコクがしっかり効いていながらも、タレのキレが良いため重たすぎず最後まで飽きずに食べられる。自家製の細平打ち麺は小麦の風味が豊かで、スープとの一体感が抜群。観光客も多い人気店だが、総本店ならではのブレないクオリティと活気ある雰囲気に、博多ラーメンのど真ん中を味わった満足感がある。', '卓上の「辛子高菜」はかなり辛口で旨味が強いので、最初は少しずつ様子を見ながら入れるのがおすすめ。生ニンニクをクラッシャーで潰して入れると最高に合う。',
+   '["博多ラーメン", "元祖泡系", "豚骨", "細麺", "駅近"]', '["駅近", "カウンターあり", "テーブル席あり", "食券制"]', '{"soup": 5, "noodle": 4, "toppings": 4, "hospitality": 4, "repeat": 4}', 1, 0, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (10, 'リュウ', '博多 一成一代', '福岡県福岡市博多区', '福岡県福岡市博多区東比恵2-17-23 ローズマンション第1博多1号館', '2026-11-15', 'ラーメン＋替玉', '泡系の名店の系譜を受け継ぐ、さらにディープな「ど豚骨」', '東比恵駅からすぐの場所に構える、豚骨マニアの間で評価の高い実力派。店内に足を踏み入れた瞬間から広がる本格的な豚骨の香りが期待を裏切らない。泡立ち豊かなスープは、まろやかさの中にガツンと骨太な豚骨の旨味が凝縮されていて、ひと口目から脳に響く濃厚さ。細麺との相性も完璧で、替玉が必須になる中毒性がある。夜はお酒や串焼きも楽しめるスタイルで、スタッフの元気で丁寧な接客も心地よい。', '豚骨の香りと濃さを存分に楽しむため、1杯目は調味料を入れずにストレートで。替玉で紅生姜やニンニクを足してパンチを楽しむのがおすすめ。',
+   '["博多ラーメン", "泡系", "ど豚骨", "濃厚", "ラーメン居酒屋"]', '["駅近", "カウンターあり", "テーブル席あり", "夜飲みOK"]', '{"soup": 5, "noodle": 5, "toppings": 4, "hospitality": 5, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (11, 'リュウ', '横浜家系総本山 吉村家直系店 ラーメン内田家 博多本店', '福岡県福岡市博多区', '福岡県福岡市博多区博多駅前3-9-12', '2026-12-06', 'ラーメン＋ライス＋海苔増し', '豚骨の本場・博多で味わう、本物・吉村家直系のキレと燻製チャーシュー', '博多のど真ん中で「本物の吉村家直系」が食べられるという贅沢な一軒。キリッと醤油が立ったキレのある豚骨醤油スープに、香り高い鶏油（チーユ）が絶妙なバランスで重なる。酒井製麺のモチモチした中太麺との相性は言わずもがな。そして何より感動するのが、香ばしい燻製香が鼻を抜けるスモーキーなチャーシュー。スープをたっぷり吸わせた海苔で白ご飯を巻いて頬張れば、博多にいることを忘れるほどの幸福感に包まれる。', '初訪問なら「味・脂・麺すべて普通」で直系本来のバランスを体感すべし。ライスは必須！卓上の行者ニンニクや豆板醤をご飯に乗せ、スープを浸した海苔で巻いて食べるのが至高。',
+   '["家系ラーメン", "吉村家直系", "豚骨醤油", "燻製チャーシュー", "ライス必須"]', '["駅近", "カウンターあり", "テーブル席あり", "食券制"]', '{"soup": 5, "noodle": 5, "toppings": 5, "hospitality": 4, "repeat": 5}', 1, 1, NULL)`,
+  `INSERT OR IGNORE INTO diary_entries
+  (id, nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
+   tags_json, conditions_json, scores_json, is_public, is_favorite, top_photo_id)
+VALUES (12, 'リュウ', '博多元気一杯!!', '福岡県福岡市博多区', '福岡県福岡市博多区下呉服町4-31-1 ゾンターク博多1 1F', '2026-12-20', 'ラーメン＋カレー替玉', '看板なし・青いバケツが目印！ポタージュ級の唯一無二クリーミー豚骨', '看板も暖簾もなく、入口に掛かった「青いバケツ」だけが営業の目印という伝説的名店。昔の厳しいルールの噂とは裏腹に、現在は穏やかで丁寧な接客で安心して入れる。運ばれてきたスープは、まるで極上のポタージュのようにとろりとなめらかで、臭みが一切ないのに豚骨の旨味だけが極限まで凝縮された衝撃の美味しさ。細麺にスープが絡みつく感覚は唯一無二。締めに頼む名物「カレー替玉」で一気にスパイシーな絶品カレー麺へ変貌する体験も最高。', 'まずは高菜などに手を付けず、純粋にスープをひと口味わうこと（お店のこだわりへのリスペクト）。麺を食べ終えたら、ぜひ名物の「カレー替玉」で味変の感動を味わってほしい。',
+   '["博多ラーメン", "クリーミー豚骨", "ポタージュ系", "カレー替玉", "青いバケツ"]', '["カウンターあり", "テーブル席あり", "隠れ家", "現金のみ注意"]', '{"soup": 5, "noodle": 5, "toppings": 4, "hospitality": 4, "repeat": 5}', 1, 1, NULL)`,
+];
+
+async function handleImportSeed2(request, env, origin) {
+  const login = await sessionLogin(request, env);
+  if (!isAdminLogin(env, login)) {
+    return new Response(layout({
+      title: `管理者専用｜${DIARY_NAME}`,
+      description: SITE_DESC,
+      ogImage: `${origin}/og/default.svg`,
+      ogUrl: `${origin}/admin/import-seed2`,
+      noindex: true,
+      body: `<p><a href="/">← 日記一覧へ</a></p>
+        <h1>管理者専用ページです</h1>
+        <p>このインポートは管理者ログインが必要です。</p>
+        <p><a href="/login"><button type="button">GitHubでログイン</button></a></p>`,
+    }), { status: 403, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  if (!env || !env.DB) {
+    return new Response(layout({
+      title: `インポート失敗｜${DIARY_NAME}`,
+      description: SITE_DESC,
+      ogImage: `${origin}/og/default.svg`,
+      ogUrl: `${origin}/admin/import-seed2`,
+      noindex: true,
+      body: `<p><a href="/">← 日記一覧へ</a></p>
+        <h1>インポートできませんでした</h1>
+        <p>データベース（D1）が設定されていません。</p>`,
+    }), { status: 503, headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  let inserted = 0;
+  for (const sql of SEED2_STATEMENTS) {
+    const result = await env.DB.prepare(sql).run();
+    inserted += (result && result.meta && result.meta.changes) || 0;
+  }
+  const skipped = SEED2_STATEMENTS.length - inserted;
+
+  // Photos: one per entry (IDs 3-12), fetched from GitHub raw.
+  let photosAdded = 0;
+  let photosExisting = 0;
+  const photoFailures = [];
+  for (let entryId = 3; entryId <= 12; entryId++) {
+    const existing = await env.DB.prepare(
+      "SELECT id FROM photos WHERE entry_id = ? LIMIT 1"
+    ).bind(entryId).all();
+    if ((existing.results || []).length) { photosExisting++; continue; }
+    if (!env.PHOTOS) {
+      photoFailures.push(`ID ${entryId}: KV（PHOTOS）が未設定のため写真未登録`);
+      continue;
+    }
+    let bytes = null;
+    try {
+      const res = await fetch(
+        `https://raw.githubusercontent.com/kyou-no-ippai/kyou-no-ippai/main/images/entry${entryId}.jpg`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      bytes = await res.arrayBuffer();
+      if (!bytes || bytes.byteLength === 0) throw new Error("空のレスポンス");
+    } catch (err) {
+      photoFailures.push(`ID ${entryId}: 写真取得失敗（${err && err.message ? err.message : err}）`);
+      continue;
+    }
+    let photoId = null;
+    try {
+      const insertedPhoto = await env.DB.prepare(
+        "INSERT INTO photos (entry_id, kv_key, sort_order) VALUES (?, '', 0)"
+      ).bind(entryId).run();
+      photoId = insertedPhoto.meta.last_row_id;
+      const key = `photo:${photoId}`;
+      await env.DB.prepare("UPDATE photos SET kv_key = ? WHERE id = ?").bind(key, photoId).run();
+      await env.PHOTOS.put(key, bytes);
+      await env.PHOTOS.put(`og:${entryId}`, bytes);
+      await env.DB.prepare(
+        "UPDATE diary_entries SET top_photo_id = ?, updated_at = datetime('now') WHERE id = ?"
+      ).bind(photoId, entryId).run();
+      photosAdded++;
+    } catch (err) {
+      if (photoId !== null) {
+        await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(photoId).run().catch(() => {});
+        await env.PHOTOS.delete(`photo:${photoId}`).catch(() => {});
+        await env.PHOTOS.delete(`og:${entryId}`).catch(() => {});
+      }
+      photoFailures.push(`ID ${entryId}: 写真保存失敗（${err && err.message ? err.message : err}）`);
+    }
+  }
+  return new Response(layout({
+    title: `インポート完了｜${DIARY_NAME}`,
+    description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/admin/import-seed2`,
+    noindex: true,
+    body: `<p><a href="/">← 日記一覧へ</a></p>
+      <h1>インポート完了</h1>
+      <p>seed2（ID 3〜12）の取り込み結果です。</p>
+      <ul>
+        <li>新規登録: ${inserted} 件</li>
+        <li>既存のためスキップ: ${skipped} 件</li>
+        <li>対象合計: ${SEED2_STATEMENTS.length} 件</li>
+        <li>写真を新規登録: ${photosAdded} 件</li>
+        <li>写真が既存のためスキップ: ${photosExisting} 件</li>
+        <li>写真未登録（文章のみ）: ${photoFailures.length} 件</li>
+      </ul>
+      ${photoFailures.length ? `<p>写真未登録の内訳:</p><ul>${photoFailures.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+      <p>再実行しても既存ID・既存写真は上書きされません。</p>`,
+  }), { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
 export default {
   async fetch(request, env) {
     GA_MEASUREMENT_ID = (env && env.GA_MEASUREMENT_ID) || "";
@@ -4988,6 +5153,11 @@ export default {
           "set-cookie": `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
         },
       });
+    }
+
+    if (url.pathname === "/admin/import-seed2") {
+      if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
+      return handleImportSeed2(request, env, origin);
     }
 
     if (url.pathname === "/write") {
