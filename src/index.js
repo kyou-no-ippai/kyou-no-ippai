@@ -4365,6 +4365,11 @@ button:disabled{background:transparent;color:var(--muted);border-color:var(--lin
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 /* diary detail */
 .crumb{font-size:13px;color:var(--muted);letter-spacing:.06em;margin:24px 0 8px}
+.diary-title-row{display:flex;align-items:flex-start;gap:16px}
+.diary-title-row h1{flex:1;min-width:0}
+.edit-link{flex:none;display:inline-flex;align-items:center;gap:5px;margin-top:1.15em;color:var(--muted);font-size:13px;letter-spacing:.12em;line-height:1;white-space:nowrap}
+.edit-link svg{width:13px;height:13px;flex:none}
+.edit-link:hover{color:var(--shu-dark);text-decoration:underline;text-underline-offset:4px}
 img.photo{width:100%;border-radius:6px;margin:10px 0;display:block}
 .hitokoto-big{font-family:var(--serif);font-size:clamp(20px,4vw,26px);line-height:1.7;border-left:3px solid var(--shu);padding:6px 0 6px 18px;margin:28px 0}
 .ryugi{background:#fbf6ea;border:1px solid var(--line);border-radius:6px;padding:20px 24px;margin:24px 0}
@@ -4819,7 +4824,10 @@ ${url}`;
   const body = `
     ${siteHeader()}
     <p class="crumb"><a href="/">トップ</a> ＞ ${DIARY_NAME}（日記）＞ ${esc(entry.area)}</p>
-    <h1>${esc(entry.shopName)}${entry.isFavorite ? ' <span class="fav">推し</span>' : ""}</h1>
+    <div class="diary-title-row">
+      <h1>${esc(entry.shopName)}${entry.isFavorite ? ' <span class="fav">推し</span>' : ""}</h1>
+      ${canEdit ? `<a class="edit-link" href="/write?id=${entry.id}" aria-label="この日記を編集" title="この日記を編集"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>編集</a>` : ""}
+    </div>
     <p class="muted">${esc(entry.area)}｜${esc(entry.address)}<br>訪問日 ${esc(entry.visitedOn)}（訪問日時点の記録です）｜${esc(entry.nickname)}の日記</p>
     ${photos}
     <p class="hitokoto-big">${esc(entry.hitokoto)}</p>
@@ -4838,7 +4846,6 @@ ${url}`;
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
       <button class="sub" id="copyIntro">紹介文をコピー</button>
-      ${canEdit ? `<a class="btn sub" href="/write?id=${entry.id}">この日記を編集</a>` : ""}
       <script>document.getElementById('copyIntro').addEventListener('click',function(){navigator.clipboard.writeText(${JSON.stringify(shareText).replace(/</g,'\\u003c')}).then(()=>this.textContent='紹介文をコピーしました')})</script>
     </p>
     ${diaryBanner()}`;
