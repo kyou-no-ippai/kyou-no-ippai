@@ -4911,8 +4911,9 @@ function renderWrite(origin, login) {
     ${scoreSelect("toppings", "チャーシュー・具材の充実度")}
     ${scoreSelect("hospitality", "接客・居心地の良さ")}
     ${scoreSelect("repeat", "コスパ・また来たい度")}
-    <label>写真（最大3枚。長辺1600pxに縮小して保存します）</label>
+    <label>写真（最大10枚。長辺1600pxに縮小して保存します）</label>
     <div id="photoRows"></div>
+    <p><button type="button" class="sub" id="addPhotoBtn">さらに追加</button></p>
     <p class="muted">「トップ写真」に選んだ写真が一覧と共有サムネイル（1200×630）に使われます。編集時は登録済み写真が表示されます。触っていない写真はそのまま保持され、各写真だけ差し替え・削除できます。</p>
     <p class="muted">※ 酷い誹謗中傷などを含む内容は、公開保留（非公開で保存）になる場合があります。通常の感想・批判や低評価が理由で保留になることはありません。</p>
     <label><input type="checkbox" id="isPublic" checked style="width:auto"> 公開する</label><br>
@@ -4925,6 +4926,7 @@ function renderWrite(origin, login) {
     function showMsg(t){ var m=$("msg"); m.style.display="block"; m.textContent=t; window.scrollTo(0,0); }
     // photo slots: {existingId} = registered photo kept as-is,
     // {file} = newly chosen image (add or replace), {} = empty slot.
+    var MAX_PHOTOS = 10;
     var slots = [{}, {}, {}];
     var topSlot = 0;
     function renderSlots(){
@@ -4963,7 +4965,18 @@ function renderWrite(origin, login) {
       $("photoRows").querySelectorAll("input[name=topPhoto]").forEach(function(r){
         r.onchange = function(){ topSlot = Number(r.value); };
       });
+      var addBtn = $("addPhotoBtn");
+      if (addBtn) {
+        addBtn.disabled = slots.length >= MAX_PHOTOS;
+        addBtn.style.display = slots.length >= MAX_PHOTOS ? "none" : "";
+        addBtn.textContent = "さらに追加（" + slots.length + " / " + MAX_PHOTOS + "枠）";
+      }
     }
+    $("addPhotoBtn").onclick = function(){
+      if (slots.length >= MAX_PHOTOS) return;
+      slots.push({});
+      renderSlots();
+    };
     renderSlots();
     $("visitedOn").value = new Date().toISOString().slice(0,10);
     // shop search via OpenStreetMap Nominatim
@@ -5108,9 +5121,11 @@ function renderWrite(origin, login) {
         });
         $("isPublic").checked = !!e.isPublic;
         $("isFavorite").checked = !!e.isFavorite;
-        slots = [0,1,2].map(function(i){
-          return e.photoIds && e.photoIds[i] ? { existingId: e.photoIds[i] } : {};
-        });
+        var photoCount = Math.min(MAX_PHOTOS, Math.max(3, (e.photoIds || []).length));
+        slots = [];
+        for (var pi = 0; pi < photoCount; pi++) {
+          slots.push(e.photoIds && e.photoIds[pi] ? { existingId: e.photoIds[pi] } : {});
+        }
         topSlot = Math.max(0, (e.photoIds||[]).indexOf(e.topPhotoId));
         renderSlots();
       });
@@ -5261,8 +5276,8 @@ function base64ToBytes(b64) {
 function validatePayload(p) {
   if (!p || typeof p !== "object") return "invalid body";
   if (!String(p.shopName || "").trim()) return "shopName is required";
-  if (p.photos != null && (!Array.isArray(p.photos) || p.photos.length > 3)) {
-    return "photos must be an array of at most 3";
+  if (p.photos != null && (!Array.isArray(p.photos) || p.photos.length > 10)) {
+    return "photos must be an array of at most 10";
   }
   return null;
 }
