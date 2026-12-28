@@ -4271,7 +4271,7 @@ header.site nav a{color:var(--ink-soft)}
   padding:clamp(40px,8vw,76px) clamp(24px,6vw,64px);
   text-shadow:0 1px 3px rgba(0,0,0,.65),0 2px 14px rgba(0,0,0,.45)}
 .hero .eyebrow{font-size:13px;letter-spacing:.34em;color:#e6d9bd;margin:0 0 14px}
-.hero h1{font-size:clamp(42px,9vw,72px);letter-spacing:.16em;margin:0;line-height:1.2}
+.hero h1{font-size:clamp(34px,9vw,72px);letter-spacing:.12em;margin:0;line-height:1.2;white-space:nowrap}
 .hero h1 .dot{color:#e05a38}
 .hero .concept{font-family:var(--serif);font-size:clamp(17px,3.4vw,23px);line-height:1.8;margin:20px 0 6px;color:#f6efdd}
 .hero .quote{margin:26px 0 0;padding:16px 20px;border-left:3px solid #e05a38;background:rgba(24,19,14,.52);font-size:clamp(16px,3vw,19px)}
@@ -4343,7 +4343,7 @@ footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(-
       linear-gradient(180deg, rgba(24,19,14,.88) 0%, rgba(24,19,14,.78) 55%, rgba(24,19,14,.58) 100%),
       url("/hero.jpg") 68% center / cover no-repeat #241a12;
     padding:36px 22px}
-  .hero h1{letter-spacing:.1em}
+  .hero h1{font-size:clamp(30px,10.5vw,44px);letter-spacing:.06em}
   .hero .quote{padding:14px 16px}
   header.site nav{gap:14px}
   .grid{grid-template-columns:1fr}
