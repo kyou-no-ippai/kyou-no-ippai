@@ -15,6 +15,12 @@ const DIARY_NAME = "ラーメン偏愛ログ";
 const SITE_DESC = "「そろそろお昼だな！この近くでオススメラーメンってないかな？」に、他の人の公開日記からエリアごとに答えるメディア。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で選べる。九州から開始。";
 const THEME_COLOR = "#1f1b16";
 
+// Google Analytics 4 (owner decision 2026-12-28). Set the public
+// measurement ID as Worker var GA_MEASUREMENT_ID (G-XXXXXXXXXX);
+// unset/invalid = no tag emitted. Admin/noindex pages are excluded
+// so the owner's own /write visits do not pollute the numbers.
+let GA_MEASUREMENT_ID = "";
+
 // Hero image (1600x750), embedded so deploy alone serves /hero.jpg.
 const HERO_JPG_BASE64 =
   "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBAUEBAYFBQUGBgYHCQ4JCQgICRINDQoOFRIWFhUSFBQXGiEcFxgfGRQUHScdHyIj" +
@@ -4201,6 +4207,10 @@ function renderLoginGuide(origin) {
 }
 
 function layout({ title, description, ogImage, ogUrl, body, noindex = false, narrow = false }) {
+  const gaId = !noindex && /^G-[A-Z0-9]+$/.test(GA_MEASUREMENT_ID) ? GA_MEASUREMENT_ID : "";
+  const gaTag = gaId ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');</script>
+` : "";
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -4209,6 +4219,7 @@ function layout({ title, description, ogImage, ogUrl, body, noindex = false, nar
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="theme-color" content="${THEME_COLOR}">
+${gaTag}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 ${noindex ? '<meta name="robots" content="noindex">' : ""}
@@ -4329,6 +4340,7 @@ footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(-
 <footer class="site">
   <div class="foot-logo">${MEDIA_NAME}</div>
   <p>${MEDIA_SUBTITLE}</p>
+  ${gaId ? "<p>アクセス解析のため Google Analytics を使用しています。</p>" : ""}
   <p>掲載している日記は、書いた人の個人的な記録です。★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。ご来店前に店舗の公式情報をご確認ください。掲載内容に誤りがある場合は、確認のうえ訂正します。</p>
 </footer>
 </main></body>
@@ -4894,6 +4906,7 @@ async function handleApi(request, env, url) {
 
 export default {
   async fetch(request, env) {
+    GA_MEASUREMENT_ID = (env && env.GA_MEASUREMENT_ID) || "";
     const url = new URL(request.url);
     const origin = url.origin;
     const html = (body, status = 200) =>
