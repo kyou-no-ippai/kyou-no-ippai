@@ -12,7 +12,7 @@ const MEDIA_NAME = "ラーメン地図";
 const MEDIA_SUBTITLE = "今日の一杯に迷う人が、30秒で見つけて残せる Vol.01九州エリア版";
 const MEDIA_NAME_FULL = `${MEDIA_NAME}｜${MEDIA_SUBTITLE}`;
 const DIARY_NAME = "ラーメン偏愛ログ";
-const SITE_DESC = "「そろそろお昼だ！この近辺のオススメラーメンは何かな？」に、他の人の公開日記からエリアごとに答えるメディア。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で選べる。九州から開始。";
+const SITE_DESC = "「そろそろお昼だな！この近くでオススメラーメンってないかな？」に、他の人の公開日記からエリアごとに答えるメディア。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で選べる。九州から開始。";
 const THEME_COLOR = "#ea580c";
 
 // Seed entries (original text from the Muse diary app, 2026-12-26).
@@ -464,7 +464,7 @@ function renderTop(origin, entries, params) {
     <p class="muted">${MEDIA_SUBTITLE}</p>
     <section>
       <h2>このメディアの目的と価値</h2>
-      <p><strong>「そろそろお昼だ！この近辺のオススメラーメンは何かな？」</strong></p>
+      <p><strong>「そろそろお昼だな！この近くでオススメラーメンってないかな？」</strong></p>
       <p>${MEDIA_NAME}は、その問いに他の人の公開日記からエリアごとに答えるメディアです。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で、今日の一杯を30秒で決められます。</p>
     </section>
     <section>
