@@ -4450,8 +4450,8 @@ if ("serviceWorker" in navigator) {
     var steps = guide.querySelector(".pwa-install-steps");
     if (steps && !isIOS) {
       steps.innerHTML = isAndroid
-        ? "<li>Chromeでこのページを開く</li><li>右上のメニュー（︙）をタップ</li><li>「アプリをインストール」または「ホーム画面に追加」を選ぶ</li><li>「インストール」／「追加」をタップ</li>"
-        : "<li>スマホのブラウザ（iPhoneはSafari、AndroidはChrome）でこのページを開く</li><li>iPhone：共有ボタン（□に↑）→「ホーム画面に追加」→「追加」</li><li>Android：右上メニュー（︙）→「アプリをインストール」／「ホーム画面に追加」</li>";
+        ? "<li>Chromeでこのページを開く</li><li>右上のメニュー（︙）をタップ</li><li>「ホーム画面に追加」を選ぶ</li><li>「追加」をタップ</li>"
+        : "<li>スマホのブラウザ（iPhoneはSafari、AndroidはChrome）でこのページを開く</li><li>iPhone：共有ボタン（□に↑）→「ホーム画面に追加」→「追加」</li><li>Android：右上メニュー（︙）→「ホーム画面に追加」</li>";
     }
   });
   var deferred = null;
