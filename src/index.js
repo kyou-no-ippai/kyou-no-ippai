@@ -13,7 +13,7 @@ const MEDIA_SUBTITLE = "今日の一杯に迷う人が、30秒で見つけて残
 const MEDIA_NAME_FULL = `${MEDIA_NAME}｜${MEDIA_SUBTITLE}`;
 const DIARY_NAME = "ラーメン偏愛ログ";
 const SITE_DESC = "「そろそろお昼だな！この近くでオススメラーメンってないかな？」に、他の人の公開日記からエリアごとに答えるメディア。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で選べる。九州から開始。";
-const THEME_COLOR = "#ea580c";
+const THEME_COLOR = "#1f1b16";
 
 // Seed entries (original text from the Muse diary app, 2026-12-26).
 // Used as fallback when D1 is not bound; seed.sql inserts the same rows.
@@ -299,14 +299,14 @@ function renderLoginGuide(origin) {
     ogUrl: `${origin}/write`,
     noindex: true,
     body: `<p><a href="/">← 日記一覧へ</a></p>
-      <h1>🍜 ${DIARY_NAME}</h1>
+      <h1>${DIARY_NAME}</h1>
       <p><strong>日記を書くにはログインが必要です</strong></p>
       <p>入力フォームは管理者専用です。GitHubアカウントでログインしてください。</p>
       <p><a href="/login"><button type="button">GitHubでログイン</button></a></p>`,
   });
 }
 
-function layout({ title, description, ogImage, ogUrl, body, noindex = false }) {
+function layout({ title, description, ogImage, ogUrl, body, noindex = false, narrow = false }) {
   return `<!doctype html>
 <html lang="ja">
 <head>
@@ -328,28 +328,110 @@ ${noindex ? '<meta name="robots" content="noindex">' : ""}
 <meta property="og:site_name" content="${MEDIA_NAME}">
 <meta name="twitter:card" content="summary_large_image">
 <style>
-body{font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;margin:0;background:#fff8f0;color:#2b2118}
-main{max-width:720px;margin:0 auto;padding:24px 16px 64px}
-a{color:#c2410c}
-.card{background:#fff;border:1px solid #f0e2d0;border-radius:16px;padding:16px;margin:12px 0}
-.tag{display:inline-block;background:#ffedd5;border-radius:999px;padding:2px 10px;margin:2px;font-size:13px}
-h1{font-size:26px;line-height:1.4}
-.muted{color:#8a7a68;font-size:14px}
-button{background:#ea580c;color:#fff;border:0;border-radius:999px;padding:10px 18px;font-size:15px;cursor:pointer}
-button.sub{background:#fff;color:#c2410c;border:1px solid #ea580c}
-input,textarea,select{width:100%;box-sizing:border-box;padding:10px;border:1px solid #e5d5c0;border-radius:10px;font-size:16px;margin:4px 0 14px;background:#fff}
-label{font-weight:600;font-size:14px}
-img.photo{width:100%;border-radius:16px;margin:8px 0}
-.thumb{width:100%;height:180px;object-fit:cover;border-radius:12px}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-header.site{display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between;border-bottom:2px solid #f0e2d0;padding-bottom:12px;margin-bottom:20px}
-header.site .logo{font-size:24px;font-weight:800;color:#c2410c;text-decoration:none}
-header.site nav{display:flex;gap:14px;flex-wrap:wrap}
-.banner{display:block;background:#ffedd5;border:1px solid #fed7aa;border-radius:16px;padding:16px;margin:16px 0;text-decoration:none;color:#2b2118}
-section{margin:28px 0}
+:root{
+  --ink:#211c16; --ink-soft:#3a332a; --paper:#f6f1e7; --surface:#fffdf8;
+  --shu:#bc3a1e; --shu-dark:#9c2d14; --muted:#7d7263; --line:#e2d7c4;
+  --serif:"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+}
+*{box-sizing:border-box}
+body{font-family:var(--sans);margin:0;background:var(--paper);color:var(--ink);line-height:1.75;font-size:16px;-webkit-font-smoothing:antialiased}
+main{max-width:1020px;margin:0 auto;padding:0 20px 72px}
+main.narrow{max-width:780px}
+a{color:var(--shu-dark);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:3px}
+h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.45;letter-spacing:.02em}
+h1{font-size:clamp(28px,5vw,40px);margin:.4em 0}
+h2{font-size:clamp(21px,3.4vw,27px);margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line);position:relative}
+h2::after{content:"";position:absolute;left:0;bottom:-1px;width:56px;height:2px;background:var(--shu)}
+h3{font-size:19px;margin:26px 0 10px}
+section{margin:52px 0}
+p{margin:.7em 0}
+.muted{color:var(--muted);font-size:14px}
+.lead{font-size:18px;line-height:1.9}
+/* header */
+header.site{display:flex;gap:18px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:20px 0 16px;border-bottom:1px solid var(--line)}
+header.site .logo{font-family:var(--serif);font-size:24px;font-weight:700;letter-spacing:.14em;color:var(--ink)}
+header.site .logo span{color:var(--shu)}
+header.site nav{display:flex;gap:22px;flex-wrap:wrap;font-size:14px;letter-spacing:.06em}
+header.site nav a{color:var(--ink-soft)}
+/* hero (image-swappable: replace background with a photo later) */
+.hero{margin:28px 0 8px;border-radius:6px;overflow:hidden;color:#f6f1e7;
+  background:
+    radial-gradient(ellipse 90% 70% at 85% 10%, rgba(188,58,30,.55), transparent 55%),
+    radial-gradient(ellipse 60% 50% at 8% 95%, rgba(214,164,96,.28), transparent 60%),
+    linear-gradient(135deg,#2a241d 0%,#1c1712 58%,#241a12 100%);
+  padding:clamp(40px,8vw,76px) clamp(24px,6vw,64px)}
+.hero .eyebrow{font-size:13px;letter-spacing:.34em;color:#d8c9ae;margin:0 0 14px}
+.hero h1{font-size:clamp(42px,9vw,72px);letter-spacing:.16em;margin:0;line-height:1.2}
+.hero h1 .dot{color:var(--shu)}
+.hero .concept{font-family:var(--serif);font-size:clamp(17px,3.4vw,23px);line-height:1.8;margin:20px 0 6px;color:#efe6d4}
+.hero .quote{margin:26px 0 0;padding:16px 20px;border-left:3px solid var(--shu);background:rgba(246,241,231,.07);font-size:clamp(16px,3vw,19px)}
+.hero .keywords{display:flex;gap:8px;flex-wrap:wrap;margin-top:26px}
+.hero .keywords span{border:1px solid rgba(246,241,231,.4);border-radius:999px;padding:3px 14px;font-size:13px;letter-spacing:.08em;color:#efe6d4}
+/* cards & diary list */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px;margin:14px 0;box-shadow:0 1px 3px rgba(33,28,22,.05)}
+a.card{display:block;color:var(--ink);padding:0;overflow:hidden;margin:0;transition:box-shadow .18s,transform .18s}
+a.card:hover{text-decoration:none;box-shadow:0 8px 24px rgba(33,28,22,.12);transform:translateY(-2px)}
+.card .thumb{width:100%;height:210px;object-fit:cover;display:block;background:#e9dfcd}
+.card .card-body{padding:18px 20px 20px}
+.card .shop{font-family:var(--serif);font-size:20px;font-weight:700;line-height:1.5}
+.card .hitokoto{margin:8px 0 4px;color:var(--ink-soft)}
+.fav{color:var(--shu);font-size:14px;letter-spacing:.1em}
+.area-head{display:flex;align-items:baseline;gap:12px;margin:36px 0 16px}
+.area-head h3{margin:0;font-size:22px;letter-spacing:.08em}
+.area-head .count{color:var(--muted);font-size:13px}
+.area-head::after{content:"";flex:1;border-top:1px solid var(--line)}
+.tag{display:inline-block;border:1px solid var(--line);background:#fbf7ee;color:var(--ink-soft);border-radius:999px;padding:1px 11px;margin:2px 2px 2px 0;font-size:12.5px}
+.tag.cond{border-color:#e8cdbd;color:var(--shu-dark);background:#fdf3ec}
+/* banner / buttons */
+.banner{display:block;background:var(--ink);color:#f6f1e7;border-radius:6px;padding:26px 28px;margin:24px 0}
+.banner:hover{text-decoration:none;background:#2c251d}
+.banner strong{font-family:var(--serif);font-size:20px;letter-spacing:.06em;display:block;margin-bottom:4px}
+.banner span{color:#cfc2ab;font-size:14px}
+button,.btn{display:inline-block;background:var(--shu);color:#fff;border:1px solid var(--shu);border-radius:999px;padding:11px 26px;font-size:15px;letter-spacing:.05em;cursor:pointer;font-family:var(--sans)}
+button:hover,.btn:hover{background:var(--shu-dark);text-decoration:none}
+button.sub,.btn.sub{background:transparent;color:var(--shu-dark)}
+button.sub:hover,.btn.sub:hover{background:#fdf3ec}
+button:disabled{background:transparent;color:var(--muted);border-color:var(--line);cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+/* diary detail */
+.crumb{font-size:13px;color:var(--muted);letter-spacing:.06em;margin:24px 0 8px}
+img.photo{width:100%;border-radius:6px;margin:10px 0;display:block}
+.hitokoto-big{font-family:var(--serif);font-size:clamp(20px,4vw,26px);line-height:1.7;border-left:3px solid var(--shu);padding:6px 0 6px 18px;margin:28px 0}
+.ryugi{background:#fbf6ea;border:1px solid var(--line);border-radius:6px;padding:20px 24px;margin:24px 0}
+.ryugi strong{font-family:var(--serif);letter-spacing:.2em;color:var(--shu-dark)}
+.scores{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 24px;margin:24px 0}
+.scores .score-row{display:flex;justify-content:space-between;gap:16px;padding:11px 0;border-bottom:1px solid #efe7d6}
+.scores .score-row:last-child{border-bottom:0}
+.scores .stars{color:var(--shu);letter-spacing:.18em;white-space:nowrap}
+.note{font-size:13px;color:var(--muted)}
+/* forms */
+input,textarea,select{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:6px;font-size:16px;margin:5px 0 16px;background:var(--surface);color:var(--ink);font-family:var(--sans)}
+input:focus,textarea:focus,select:focus{outline:2px solid rgba(188,58,30,.35);border-color:var(--shu)}
+label{font-weight:600;font-size:14px;letter-spacing:.04em}
+.search-box{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px 22px;margin:18px 0 8px}
+ul.merits{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+ul.merits li{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px 20px}
+ul.merits li strong{display:block;font-family:var(--serif);font-size:17px;margin-bottom:4px}
+footer.site{margin-top:64px;padding-top:22px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.9}
+footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(--ink-soft);font-size:16px}
+@media (max-width:560px){
+  main{padding:0 16px 56px}
+  header.site nav{gap:14px}
+  .grid{grid-template-columns:1fr}
+  section{margin:40px 0}
+}
 </style>
 </head>
-<body><main>${body}</main></body>
+<body><main${narrow ? ' class="narrow"' : ""}>${body}
+<footer class="site">
+  <div class="foot-logo">${MEDIA_NAME}</div>
+  <p>${MEDIA_SUBTITLE}</p>
+  <p>掲載している日記は、書いた人の個人的な記録です。★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。ご来店前に店舗の公式情報をご確認ください。掲載内容に誤りがある場合は、確認のうえ訂正します。</p>
+</footer>
+</main></body>
 </html>`;
 }
 
@@ -363,7 +445,7 @@ function ogImageUrl(origin, entry) {
 
 function siteHeader() {
   return `<header class="site">
-    <a class="logo" href="/">🍜 ${MEDIA_NAME}</a>
+    <a class="logo" href="/">${MEDIA_NAME}<span>。</span></a>
     <nav>
       <a href="/#areas">エリアで探す</a>
       <a href="/diary-about">日記を書く（${DIARY_NAME}）</a>
@@ -373,50 +455,52 @@ function siteHeader() {
 
 function diaryBanner() {
   return `<a class="banner" href="/diary-about">
-    <strong>🍜 ${DIARY_NAME} — あなたの推し麺を記録しよう</strong><br>
-    <span class="muted">日記の活用説明と書き方はこちら。写真と決め手で30秒から残せます。</span>
+    <strong>${DIARY_NAME} — あなたの推し麺を記録しよう</strong>
+    <span>日記の活用説明と書き方はこちら。写真と決め手で30秒から残せます。</span>
   </a>`;
 }
 
 function renderDiaryAbout(origin) {
   const body = `
     ${siteHeader()}
-    <h1>🍜 ${DIARY_NAME}</h1>
-    <p><strong>あなたの「好き」を資産に変える、ラーメン日記機能です。</strong></p>
+    <p class="crumb"><a href="/">トップ</a> ＞ ${DIARY_NAME}</p>
+    <h1>${DIARY_NAME}</h1>
+    <p class="lead"><strong>食べた一杯を、次に迷ったときの答えにする日記機能です。</strong></p>
     <section>
       <h2>日記のメリット</h2>
-      <ul>
-        <li>自分の推し麺を記録して育てられる。次に迷ったとき、自分の「また来たい」が答えになる</li>
-        <li>スマホに眠るラーメン写真が、自分のラーメン史になる</li>
-        <li>公開日記は、誰かの「今日の一杯」を決める助けになる</li>
-        <li>推しの店への「好き」の記録が、本当に愛される店を守ることにつながる</li>
+      <ul class="merits">
+        <li><strong>次に迷ったとき、推し店へ戻れる</strong>自分の「また来たい」が記録されているから、店選びで迷わない。</li>
+        <li><strong>写真に店名と決め手が付く</strong>スマホに眠るラーメン写真が、後から探せる自分のラーメン史になる。</li>
+        <li><strong>誰かの店選びの参考になる</strong>公開日記は、近くの誰かの「今日の一杯」を決める助けになる。</li>
+        <li><strong>推しの店に「好き」が残る</strong>愛される店への記録が、その店を守ることにつながる。</li>
       </ul>
     </section>
     <section>
       <h2>書き方は30秒から</h2>
-      <p>写真と決め手（ひとこと）だけでも残せます。店名を入れれば住所は候補からワンタッチ。駐車場・子連れなどの条件と、スープ・麺・具材・居心地・また来たい度の5軸で、後から探しやすい記録になります。点数で店を裁くためではなく、自分の好みを覚えるための記録です。</p>
+      <p>写真と決め手（ひとこと）だけでも残せます。店名を入れれば住所は候補からワンタッチ。駐車場・子連れなどの条件と、スープ・麺・具材・居心地・また来たい度の5軸で、後から探しやすい記録になります。★は店を裁く点数ではなく、書いた人の満足度です。</p>
     </section>
     <section>
       <h2>はじめ方</h2>
+      <p>現在は見本日記を公開中です。一般の方が日記を書けるメンバー登録とユーザー用画面は準備中です。公開日記を見て、「こんな記録なら残したい」と思える形を育てています。</p>
       <ol>
         <li>この説明を読む</li>
         <li>日記を書いてみる</li>
-        <li>メンバー登録する</li>
-        <li>ユーザー用画面で自分の日記を育てる</li>
+        <li>メンバー登録する（準備中）</li>
+        <li>ユーザー用画面で自分の日記を育てる（準備中）</li>
       </ol>
       <p class="row">
-        <a href="/login"><button type="button">日記を書いてみる</button></a>
+        <a class="btn" href="/login">日記を書いてみる</a>
         <button type="button" class="sub" disabled>メンバー登録は準備中</button>
       </p>
-      <p class="muted">現在は管理者ログインで書く段階です。メンバー登録とユーザー用画面は準備中です。</p>
-    </section>
-    <p><a href="/">← ${MEDIA_NAME}トップへ</a></p>`;
+      <p class="muted">現在、日記を書けるのは管理者ログインのみです。</p>
+    </section>`;
   return layout({
     title: `${DIARY_NAME}とは｜${MEDIA_NAME}`,
-    description: `${DIARY_NAME}は、推し麺を写真と決め手で30秒から記録できる日記機能です。`,
+    description: `${DIARY_NAME}は、食べた一杯を次に迷ったときの答えにする日記機能です。推し麺を写真と決め手で30秒から記録できます。`,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/diary-about`,
     body,
+    narrow: true,
   });
 }
 
@@ -440,14 +524,15 @@ function renderTop(origin, entries, params) {
   });
   const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)}</option>`;
   const card = (e) => `
-    <div class="card">
-      ${e.topPhotoId ? `<a href="/diary/${e.id}"><img class="thumb" src="/photos/${e.topPhotoId}.jpg" alt="${esc(e.shopName)}のトップ写真"></a>` : ""}
-      <a href="/diary/${e.id}"><strong>${esc(e.shopName)}</strong></a>${e.isFavorite ? " ❤️" : ""}
-      <div class="muted">${esc(e.area)}｜${esc(e.nickname)}の日記｜${esc(e.visitedOn)}</div>
-      <p>${esc(e.hitokoto)}</p>
-      <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
-      <div>${(e.conditions || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
-    </div>`;
+    <a class="card" href="/diary/${e.id}">
+      ${e.topPhotoId ? `<img class="thumb" src="/photos/${e.topPhotoId}.jpg" alt="${esc(e.shopName)}のトップ写真">` : ""}
+      <div class="card-body">
+        <div class="shop">${esc(e.shopName)}${e.isFavorite ? ' <span class="fav">推し</span>' : ""}</div>
+        <div class="muted">${esc(e.area)}｜${esc(e.nickname)}の日記｜訪問日 ${esc(e.visitedOn)}</div>
+        <p class="hitokoto">${esc(e.hitokoto)}</p>
+        <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(e.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
+      </div>
+    </a>`;
   // Group public diaries by area (prefecture / city) for browsing by region.
   const byArea = new Map();
   for (const e of filtered) {
@@ -456,43 +541,48 @@ function renderTop(origin, entries, params) {
     byArea.get(key).push(e);
   }
   const areaSections = [...byArea.entries()].map(([areaName, list]) => `
-    <h3>📍 ${esc(areaName)}</h3>
-    ${list.map(card).join("")}`).join("");
+    <div class="area-head"><h3>${esc(areaName)}</h3><span class="count">公開日記 ${list.length}件</span></div>
+    <div class="grid">${list.map(card).join("")}</div>`).join("");
   const body = `
     ${siteHeader()}
-    <h1>🍜 ${MEDIA_NAME}</h1>
-    <p class="muted">${MEDIA_SUBTITLE}</p>
+    <div class="hero">
+      <p class="eyebrow">RAMEN MAP — KYUSHU</p>
+      <h1>${MEDIA_NAME}<span class="dot">。</span></h1>
+      <p class="concept">今日の一杯に迷う人が、30秒で見つけて残せる。<br>Vol.01 九州エリア版</p>
+      <p class="quote">「そろそろお昼だな！この近くでオススメラーメンってないかな？」</p>
+      <div class="keywords"><span>エリアで探す</span><span>公開日記</span><span>駐車場・子連れ</span><span>また来たい記憶</span><span>${DIARY_NAME}</span></div>
+    </div>
     <section>
       <h2>このメディアの目的と価値</h2>
-      <p><strong>「そろそろお昼だな！この近くでオススメラーメンってないかな？」</strong></p>
-      <p>${MEDIA_NAME}は、その問いに他の人の公開日記からエリアごとに答えるメディアです。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と「また来たい」記憶で、今日の一杯を30秒で決められます。</p>
+      <p class="lead">${MEDIA_NAME}は、「今日はどこで食べよう？」にエリアごとの公開日記で答えるメディアです。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と、書いた人の「また来たい」で、今日の一杯を30秒で決められます。</p>
     </section>
     <section>
       <h2>日記を書くメリット</h2>
-      <ul>
-        <li>自分の推し麺を記録して育てられる</li>
-        <li>写真が自分のラーメン史になる</li>
-        <li>公開日記が、誰かの今日の一杯の助けになる</li>
-        <li>推しの店を守ることにつながる</li>
+      <ul class="merits">
+        <li><strong>次に迷ったとき、推し店へ戻れる</strong>自分の「また来たい」が記録されているから、店選びで迷わない。</li>
+        <li><strong>写真に店名と決め手が付く</strong>スマホに眠るラーメン写真が、後から探せる自分のラーメン史になる。</li>
+        <li><strong>誰かの店選びの参考になる</strong>公開日記は、近くの誰かの「今日の一杯」を決める助けになる。</li>
+        <li><strong>推しの店に「好き」が残る</strong>愛される店への記録が、その店を守ることにつながる。</li>
       </ul>
       ${diaryBanner()}
     </section>
     <section>
       <h2>目指すビジョンと理念</h2>
-      <p>本当に愛される独立店が生き残り、食べる人と作る人が健康的に繋がり、地域のラーメン文化が未来へ残ること。広告ランキングや匿名の誹謗中傷に頼らず、「好き」の記録で店と人を繋ぐメディアを目指します。</p>
+      <p class="lead">広告の順位や匿名の悪口ではなく、「好き」の記録で店と人を繋ぐ。本当に愛される独立店が残り、地域のラーメン文化と一杯の記憶が、次の人へ渡るメディアを目指します。</p>
     </section>
     <section id="areas">
       <h2>エリアで探す — 地域ごとの公開日記</h2>
-      <form method="get" action="/">
+      <div class="search-box">
+      <form method="get" action="/#areas">
         <label>検索<input name="q" value="${esc(q)}" placeholder="店名・キーワード"></label>
         <div class="row">
-          <label style="flex:1">エリア<select name="area"><option value="">すべて</option>${areas.map((a) => opt(a, area)).join("")}</select></label>
-          <label style="flex:1">味・タグ<select name="tag"><option value="">すべて</option>${tags.map((t) => opt(t, tag)).join("")}</select></label>
+          <label style="flex:1;min-width:160px">エリア<select name="area"><option value="">すべて</option>${areas.map((a) => opt(a, area)).join("")}</select></label>
+          <label style="flex:1;min-width:160px">味・タグ<select name="tag"><option value="">すべて</option>${tags.map((t) => opt(t, tag)).join("")}</select></label>
         </div>
-        <label><input type="checkbox" name="favorite" value="1"${fav ? " checked" : ""} style="width:auto"> お気に入りだけ</label>
-        <p><button type="submit">絞り込む</button> <a href="/">リセット</a></p>
+        <label><input type="checkbox" name="favorite" value="1"${fav ? " checked" : ""} style="width:auto"> 推しだけ</label>
+        <p class="row"><button type="submit">絞り込む</button> <a href="/#areas">リセット</a> <span class="muted">${filtered.length}件</span></p>
       </form>
-      <p class="muted">${filtered.length}件</p>
+      </div>
       ${areaSections || "<p>条件に合う公開日記がありません。</p>"}
     </section>`;
   return layout({
@@ -508,27 +598,32 @@ function renderDiary(origin, entry) {
   const url = `${origin}/diary/${entry.id}`;
   const desc = `${entry.hitokoto}（${entry.area}）`;
   const s = entry.scores || {};
-  const shareText = `${entry.hitokoto}\n${entry.shopName}｜${DIARY_NAME}\n${url}`;
+  const shareText = `${entry.hitokoto}
+${entry.shopName}｜${DIARY_NAME}
+${url}`;
   const photos = (entry.photoIds || []).map((pid) =>
     `<img class="photo" src="/photos/${pid}.jpg" alt="${esc(entry.shopName)}の写真">`).join("");
+  const scoreRow = (label, v) =>
+    `<div class="score-row"><span>${label}</span><span class="stars">${stars(v)}</span></div>`;
   const body = `
-    <p class="muted"><a href="/">トップ</a> ＞ ${DIARY_NAME}（日記）</p>
-    <h1>${esc(entry.shopName)}${entry.isFavorite ? " ❤️" : ""}</h1>
-    <p class="muted">${esc(entry.area)}｜${esc(entry.address)}｜訪問日 ${esc(entry.visitedOn)}｜${esc(entry.nickname)}の日記</p>
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ ${DIARY_NAME}（日記）＞ ${esc(entry.area)}</p>
+    <h1>${esc(entry.shopName)}${entry.isFavorite ? ' <span class="fav">推し</span>' : ""}</h1>
+    <p class="muted">${esc(entry.area)}｜${esc(entry.address)}<br>訪問日 ${esc(entry.visitedOn)}（訪問日時点の記録です）｜${esc(entry.nickname)}の日記</p>
     ${photos}
-    <p><strong>${esc(entry.hitokoto)}</strong></p>
-    <p>注文：${esc(entry.orderedItems)}</p>
+    <p class="hitokoto-big">${esc(entry.hitokoto)}</p>
+    <p><strong>注文</strong>　${esc(entry.orderedItems)}</p>
     <p style="white-space:pre-wrap">${esc(entry.body)}</p>
-    ${entry.ryugi ? `<div class="card"><strong>流儀</strong><p style="white-space:pre-wrap">${esc(entry.ryugi)}</p></div>` : ""}
-    <div>${(entry.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
-    <div>${(entry.conditions || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
-    <div class="card">
-      <div>スープの満足度 ${stars(s.soup)}</div>
-      <div>麺の食感・相性 ${stars(s.noodle)}</div>
-      <div>チャーシュー・具材 ${stars(s.toppings)}</div>
-      <div>接客・居心地 ${stars(s.hospitality)}</div>
-      <div>コスパ・また来たい度 ${stars(s.repeat)}</div>
+    ${entry.ryugi ? `<div class="ryugi"><strong>流儀</strong><p style="white-space:pre-wrap">${esc(entry.ryugi)}</p></div>` : ""}
+    <div>${(entry.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(entry.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
+    <div class="scores">
+      ${scoreRow("スープの満足度", s.soup)}
+      ${scoreRow("麺の食感・相性", s.noodle)}
+      ${scoreRow("チャーシュー・具材", s.toppings)}
+      ${scoreRow("接客・居心地", s.hospitality)}
+      ${scoreRow("コスパ・また来たい度", s.repeat)}
     </div>
+    <p class="note">★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。</p>
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
       <button class="sub" onclick="navigator.clipboard.writeText(${JSON.stringify(shareText)}).then(()=>this.textContent='紹介文をコピーしました')">紹介文をコピー</button>
@@ -540,6 +635,7 @@ function renderDiary(origin, entry) {
     ogImage: ogImageUrl(origin, entry),
     ogUrl: url,
     body,
+    narrow: true,
   });
 }
 
@@ -551,7 +647,7 @@ function scoreSelect(name, label) {
 function renderWrite(origin, login) {
   const body = `
     <p><a href="/">← 日記一覧へ</a>${login ? `｜${esc(login)} でログイン中｜<a href="/logout">ログアウト</a>` : ""}</p>
-    <h1>🍜 ${DIARY_NAME}</h1>
+    <h1>${DIARY_NAME}</h1>
     <p><strong>＋ 今日の一杯を書く</strong></p>
     <div id="msg" class="card" style="display:none"></div>
     <label>ニックネーム<input id="nickname" value="リュウ"></label>
@@ -740,19 +836,22 @@ function renderWrite(origin, login) {
     ogUrl: `${origin}/write`,
     noindex: true,
     body,
+    narrow: true,
   });
 }
 
 const DEFAULT_OG_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
-<rect width="1200" height="630" fill="#fff8f0"/>
-<text x="600" y="250" font-size="72" text-anchor="middle" fill="#c2410c" font-family="sans-serif">🍜 ラーメン地図</text>
-<text x="600" y="340" font-size="40" text-anchor="middle" fill="#c2410c" font-family="sans-serif">今日の一杯に迷う人が、30秒で見つけて残せる</text>
-<text x="600" y="420" font-size="36" text-anchor="middle" fill="#2b2118" font-family="sans-serif">Vol.01九州エリア版｜日記機能「ラーメン偏愛ログ」</text>
+<rect width="1200" height="630" fill="#1c1712"/>
+<rect x="0" y="0" width="1200" height="10" fill="#bc3a1e"/>
+<text x="600" y="240" font-size="110" letter-spacing="18" text-anchor="middle" fill="#f6f1e7" font-family="serif">ラーメン地図</text>
+<text x="600" y="345" font-size="42" text-anchor="middle" fill="#efe6d4" font-family="serif">今日の一杯に迷う人が、30秒で見つけて残せる</text>
+<text x="600" y="440" font-size="34" text-anchor="middle" fill="#cfc2ab" font-family="sans-serif">Vol.01九州エリア版｜日記機能「ラーメン偏愛ログ」</text>
 </svg>`;
 
 const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-<rect width="512" height="512" rx="96" fill="#fff8f0"/>
-<text x="256" y="340" font-size="280" text-anchor="middle">🍜</text>
+<rect width="512" height="512" rx="96" fill="#1c1712"/>
+<circle cx="256" cy="256" r="150" fill="none" stroke="#bc3a1e" stroke-width="14"/>
+<text x="256" y="330" font-size="190" text-anchor="middle" fill="#f6f1e7" font-family="serif">麺</text>
 </svg>`;
 
 const MANIFEST = {
@@ -761,7 +860,7 @@ const MANIFEST = {
   description: SITE_DESC,
   start_url: "/",
   display: "standalone",
-  background_color: "#fff8f0",
+  background_color: "#f6f1e7",
   theme_color: THEME_COLOR,
   icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" }],
 };
