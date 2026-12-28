@@ -4278,7 +4278,7 @@ header.site nav a{color:var(--ink-soft)}
 .hero .keywords{display:flex;gap:8px;flex-wrap:wrap;margin-top:26px}
 .hero .keywords span{border:1px solid rgba(246,241,231,.55);background:rgba(24,19,14,.48);border-radius:999px;padding:3px 14px;font-size:13px;letter-spacing:.08em;color:#f6efdd}
 /* cards & diary list */
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:20px;margin:14px 0;box-shadow:0 1px 3px rgba(33,28,22,.05)}
 a.card{display:block;color:var(--ink);padding:0;overflow:hidden;margin:0;transition:box-shadow .18s,transform .18s}
 a.card:hover{text-decoration:none;box-shadow:0 8px 24px rgba(33,28,22,.12);transform:translateY(-2px)}
@@ -4291,9 +4291,11 @@ a.card:hover{text-decoration:none;box-shadow:0 8px 24px rgba(33,28,22,.12);trans
 .area-head h3{margin:0;font-size:22px;letter-spacing:.08em}
 .area-head .count{color:var(--muted);font-size:13px}
 .area-head::after{content:"";flex:1;border-top:1px solid var(--line)}
-.city-head{display:flex;align-items:baseline;gap:10px;margin:24px 0 12px}
-.city-head h4{margin:0;font-family:var(--serif);font-size:17px;letter-spacing:.06em;color:var(--ink-soft)}
-.city-head .count{color:var(--muted);font-size:12.5px}
+details.more{margin-top:20px}
+details.more>summary{list-style:none;cursor:pointer;text-align:center;margin:0 auto;width:fit-content;background:transparent;color:var(--shu-dark);border:1px solid var(--shu);border-radius:999px;padding:11px 30px;font-size:15px;letter-spacing:.05em}
+details.more>summary::-webkit-details-marker{display:none}
+details.more>summary:hover{background:#fdf3ec}
+details.more[open]>summary{margin-bottom:20px}
 .coming-soon{border:1px dashed #cbb894;background:#fbf6ea;border-radius:6px;padding:28px 24px;text-align:center}
 .coming-soon .cs-label{font-size:12px;letter-spacing:.34em;color:var(--shu);margin:0 0 8px}
 .coming-soon .cs-text{font-family:var(--serif);font-size:19px;letter-spacing:.06em;margin:0;color:var(--ink-soft)}
@@ -4332,6 +4334,9 @@ ul.merits li{background:var(--surface);border:1px solid var(--line);border-radiu
 ul.merits li strong{display:block;font-family:var(--serif);font-size:17px;margin-bottom:4px}
 footer.site{margin-top:64px;padding-top:22px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.9}
 footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(--ink-soft);font-size:16px}
+@media (max-width:900px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:560px){
   main{padding:0 16px 56px}
   .hero{background:
@@ -4455,40 +4460,39 @@ function renderTop(origin, entries, params) {
         <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(e.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
       </div>
     </a>`;
-  // Group public diaries by prefecture (fixed order), then by city/area.
+  // Group public diaries by prefecture (fixed order: Fukuoka, Kumamoto,
+  // then the other Kyushu prefectures). Each prefecture shows up to three
+  // representative diaries side by side; the rest expand via "さらに見る".
   // Prefectures with no diaries show a Coming Soon block, but only when
-  // no search/filter is active.
-  const PREFECTURE_ORDER = ["熊本県", "福岡県", "大分県", "長崎県", "佐賀県", "鹿児島県"];
+  // no search/filter is active (filtering shows every match).
+  const PREFECTURE_ORDER = ["福岡県", "熊本県", "大分県", "長崎県", "佐賀県", "鹿児島県"];
   const prefectureOf = (e) => {
     const hay = `${e.area || ""} ${e.address || ""}`;
     return PREFECTURE_ORDER.find((p) => hay.includes(p))
       || (hay.match(/[^\s〒0-9０-９]{2,4}[都道府県]/) || [])[0]
       || "その他のエリア";
   };
-  const cityOf = (e, pref) => {
-    const area = (e.area || "").trim();
-    if (!area) return "市区町村未設定";
-    return area.startsWith(pref) ? area.slice(pref.length) || area : area;
-  };
   const isFiltering = Boolean(q || area || tag || fav);
   const byPrefecture = new Map();
   for (const e of filtered) {
     const pref = prefectureOf(e);
-    if (!byPrefecture.has(pref)) byPrefecture.set(pref, new Map());
-    const byCity = byPrefecture.get(pref);
-    const city = cityOf(e, pref);
-    if (!byCity.has(city)) byCity.set(city, []);
-    byCity.get(city).push(e);
+    if (!byPrefecture.has(pref)) byPrefecture.set(pref, []);
+    byPrefecture.get(pref).push(e);
   }
+  // Representative order: favourites first, then most recently visited.
+  const representativeOrder = (a, b) =>
+    Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite))
+    || String(b.visitedOn || "").localeCompare(String(a.visitedOn || ""))
+    || b.id - a.id;
   const prefectureNames = [
     ...PREFECTURE_ORDER.filter((p) => !isFiltering || byPrefecture.has(p)),
     ...[...byPrefecture.keys()].filter((p) => !PREFECTURE_ORDER.includes(p)),
   ];
   const areaSections = prefectureNames.map((pref) => {
-    const byCity = byPrefecture.get(pref);
-    const total = byCity ? [...byCity.values()].reduce((n, list) => n + list.length, 0) : 0;
+    const list = byPrefecture.get(pref);
+    const total = list ? list.length : 0;
     const head = `<div class="area-head"><h3>${esc(pref)}</h3><span class="count">公開日記 ${total}件</span></div>`;
-    if (!byCity) {
+    if (!list) {
       return `${head}
     <div class="coming-soon">
       <p class="cs-label">COMING SOON</p>
@@ -4496,10 +4500,16 @@ function renderTop(origin, entries, params) {
       <p class="cs-sub">このエリアの一杯の記録が、ここに並ぶ予定です。</p>
     </div>`;
     }
-    const citySections = [...byCity.entries()].map(([city, list]) => `
-    <div class="city-head"><h4>${esc(city)}</h4><span class="count">${list.length}件</span></div>
-    <div class="grid">${list.map(card).join("")}</div>`).join("");
-    return head + citySections;
+    const sorted = [...list].sort(representativeOrder);
+    if (isFiltering || sorted.length <= 3) {
+      return `${head}<div class="grid">${sorted.map(card).join("")}</div>`;
+    }
+    const [featured, rest] = [sorted.slice(0, 3), sorted.slice(3)];
+    return `${head}<div class="grid">${featured.map(card).join("")}</div>
+    <details class="more">
+      <summary>さらに見る（残り${rest.length}件）</summary>
+      <div class="grid">${rest.map(card).join("")}</div>
+    </details>`;
   }).join("");
   const body = `
     ${siteHeader()}
