@@ -4913,7 +4913,7 @@ function renderWrite(origin, login) {
     ${scoreSelect("repeat", "コスパ・また来たい度")}
     <label>写真（最大3枚。長辺1600pxに縮小して保存します）</label>
     <div id="photoRows"></div>
-    <p class="muted">「トップ写真」に選んだ写真が一覧と共有サムネイル（1200×630）に使われます。編集時に新しい写真を選ばなければ既存の写真を保持します。</p>
+    <p class="muted">「トップ写真」に選んだ写真が一覧と共有サムネイル（1200×630）に使われます。編集時は登録済み写真が表示されます。触っていない写真はそのまま保持され、各写真だけ差し替え・削除できます。</p>
     <p class="muted">※ 酷い誹謗中傷などを含む内容は、公開保留（非公開で保存）になる場合があります。通常の感想・批判や低評価が理由で保留になることはありません。</p>
     <label><input type="checkbox" id="isPublic" checked style="width:auto"> 公開する</label><br>
     <label><input type="checkbox" id="isFavorite" style="width:auto"> お気に入り</label>
@@ -4923,13 +4923,48 @@ function renderWrite(origin, login) {
     var editId = new URLSearchParams(location.search).get("id");
     var $ = function(id){ return document.getElementById(id); };
     function showMsg(t){ var m=$("msg"); m.style.display="block"; m.textContent=t; window.scrollTo(0,0); }
-    // photo rows
-    var rowsHtml = "";
-    for (var i=0;i<3;i++){
-      rowsHtml += '<div class="row"><input type="file" accept="image/*" id="photo'+i+'" style="flex:1">'
-        + '<label><input type="radio" name="topPhoto" value="'+i+'"'+(i===0?" checked":"")+' style="width:auto"> トップ写真</label></div>';
+    // photo slots: {existingId} = registered photo kept as-is,
+    // {file} = newly chosen image (add or replace), {} = empty slot.
+    var slots = [{}, {}, {}];
+    var topSlot = 0;
+    function renderSlots(){
+      var html = "";
+      slots.forEach(function(slot, i){
+        html += '<div class="card" style="display:flex;gap:12px;align-items:center">';
+        if (slot.file) {
+          html += '<img src="'+slot.preview+'" alt="" style="width:96px;height:72px;object-fit:cover;border-radius:8px">';
+        } else if (slot.existingId) {
+          html += '<img src="/photos/'+slot.existingId+'.jpg" alt="登録済み写真" style="width:96px;height:72px;object-fit:cover;border-radius:8px">';
+        } else {
+          html += '<div style="width:96px;height:72px;border:1px dashed #bbb;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#888">写真なし</div>';
+        }
+        html += '<div style="flex:1">'
+          + '<label style="display:block"><input type="radio" name="topPhoto" value="'+i+'"'+(i===topSlot?" checked":"")+' style="width:auto"> トップ写真</label>'
+          + '<input type="file" accept="image/*" data-slot="'+i+'" style="width:100%">'
+          + ((slot.existingId || slot.file) ? '<p style="margin:4px 0"><button type="button" class="sub" data-del="'+i+'">この写真を削除</button></p>' : '')
+          + '</div></div>';
+      });
+      $("photoRows").innerHTML = html;
+      $("photoRows").querySelectorAll("input[type=file]").forEach(function(inp){
+        inp.onchange = function(){
+          var i = Number(inp.dataset.slot);
+          var f = inp.files[0];
+          if(!f) return;
+          slots[i] = { file: f, preview: URL.createObjectURL(f) };
+          renderSlots();
+        };
+      });
+      $("photoRows").querySelectorAll("button[data-del]").forEach(function(btn){
+        btn.onclick = function(){
+          slots[Number(btn.dataset.del)] = {};
+          renderSlots();
+        };
+      });
+      $("photoRows").querySelectorAll("input[name=topPhoto]").forEach(function(r){
+        r.onchange = function(){ topSlot = Number(r.value); };
+      });
     }
-    $("photoRows").innerHTML = rowsHtml;
+    renderSlots();
     $("visitedOn").value = new Date().toISOString().slice(0,10);
     // shop search via OpenStreetMap Nominatim
     $("searchBtn").onclick = async function(){
@@ -4993,19 +5028,27 @@ function renderWrite(origin, login) {
     }
     function splitList(v){ return v.split(/[,、]/).map(function(s){return s.trim();}).filter(Boolean); }
     async function collectPayload(){
-      var topIdx = Number(document.querySelector("input[name=topPhoto]:checked").value);
       var photos = [];
       var ogImage = null;
-      for (var i=0;i<3;i++){
-        var f = $("photo"+i).files[0];
-        if(!f) continue;
-        photos.push({ dataBase64: await resizeToBase64(f,1600), isTop: i===topIdx });
-        if(i===topIdx) ogImage = await makeOgBase64(f);
-      }
-      if (photos.length && !photos.some(function(p){return p.isTop;})) {
-        photos[0].isTop = true;
-        var firstFile = [0,1,2].map(function(i){return $("photo"+i).files[0];}).filter(Boolean)[0];
-        ogImage = await makeOgBase64(firstFile);
+      var filled = slots.map(function(slot,i){ return {slot:slot,i:i}; })
+        .filter(function(x){ return x.slot.file || x.slot.existingId; });
+      var top = filled.filter(function(x){ return x.i===topSlot; })[0] || filled[0];
+      for (var k=0;k<filled.length;k++){
+        var slot = filled[k].slot;
+        var isTop = top && filled[k].i === top.i;
+        if (slot.file) {
+          photos.push({ dataBase64: await resizeToBase64(slot.file,1600), isTop: isTop });
+          if (isTop) ogImage = await makeOgBase64(slot.file);
+        } else {
+          photos.push({ existingId: slot.existingId, isTop: isTop });
+          if (isTop) {
+            // Regenerate OG from the kept photo so it matches the top.
+            try {
+              var blob = await (await fetch("/photos/"+slot.existingId+".jpg")).blob();
+              ogImage = await makeOgBase64(new File([blob], "top.jpg", {type: blob.type || "image/jpeg"}));
+            } catch(e) { ogImage = null; }
+          }
+        }
       }
       return {
         nickname: $("nickname").value.trim() || "リュウ",
@@ -5028,7 +5071,7 @@ function renderWrite(origin, login) {
         },
         isPublic: $("isPublic").checked,
         isFavorite: $("isFavorite").checked,
-        photos: photos.length ? photos : null,
+        photos: photos,
         ogImage: ogImage
       };
     }
@@ -5065,6 +5108,11 @@ function renderWrite(origin, login) {
         });
         $("isPublic").checked = !!e.isPublic;
         $("isFavorite").checked = !!e.isFavorite;
+        slots = [0,1,2].map(function(i){
+          return e.photoIds && e.photoIds[i] ? { existingId: e.photoIds[i] } : {};
+        });
+        topSlot = Math.max(0, (e.photoIds||[]).indexOf(e.topPhotoId));
+        renderSlots();
       });
       $("deleteBtn").onclick = async function(){
         if(!confirm("この日記を削除しますか？")) return;
@@ -5220,33 +5268,46 @@ function validatePayload(p) {
 }
 
 async function savePhotos(env, entryId, photos, ogImage) {
-  // Replace existing photos.
+  // photos items: { existingId, isTop } keeps a registered photo as-is;
+  // { dataBase64, isTop } adds/replaces with a new image. Registered
+  // photos not listed are deleted (row + KV). Order = array order.
   const old = await env.DB.prepare("SELECT id FROM photos WHERE entry_id = ?")
     .bind(entryId).all();
-  for (const row of old.results || []) {
-    if (env.PHOTOS) await env.PHOTOS.delete(`photo:${row.id}`);
-  }
-  await env.DB.prepare("DELETE FROM photos WHERE entry_id = ?").bind(entryId).run();
+  const oldIds = new Set((old.results || []).map((r) => r.id));
+  const keepIds = new Set();
   let topPhotoId = null;
   let order = 0;
   for (const photo of photos || []) {
-    const inserted = await env.DB.prepare(
-      "INSERT INTO photos (entry_id, kv_key, sort_order) VALUES (?, '', ?)"
-    ).bind(entryId, order++).run();
-    const photoId = inserted.meta.last_row_id;
-    const key = `photo:${photoId}`;
-    await env.DB.prepare("UPDATE photos SET kv_key = ? WHERE id = ?").bind(key, photoId).run();
-    if (env.PHOTOS && photo.dataBase64) {
-      await env.PHOTOS.put(key, base64ToBytes(photo.dataBase64));
+    let photoId = null;
+    if (photo.existingId && oldIds.has(Number(photo.existingId))) {
+      photoId = Number(photo.existingId);
+      keepIds.add(photoId);
+      await env.DB.prepare("UPDATE photos SET sort_order = ? WHERE id = ?")
+        .bind(order, photoId).run();
+    } else if (photo.dataBase64) {
+      const inserted = await env.DB.prepare(
+        "INSERT INTO photos (entry_id, kv_key, sort_order) VALUES (?, '', ?)"
+      ).bind(entryId, order).run();
+      photoId = inserted.meta.last_row_id;
+      const key = `photo:${photoId}`;
+      await env.DB.prepare("UPDATE photos SET kv_key = ? WHERE id = ?").bind(key, photoId).run();
+      if (env.PHOTOS) await env.PHOTOS.put(key, base64ToBytes(photo.dataBase64));
     }
-    if (photo.isTop || topPhotoId === null) topPhotoId = photoId;
+    order++;
+    if (photoId !== null && (photo.isTop || topPhotoId === null)) topPhotoId = photoId;
+  }
+  for (const row of old.results || []) {
+    if (keepIds.has(row.id)) continue;
+    if (env.PHOTOS) await env.PHOTOS.delete(`photo:${row.id}`);
+    await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(row.id).run();
   }
   await env.DB.prepare(
     "UPDATE diary_entries SET top_photo_id = ?, updated_at = datetime('now') WHERE id = ?"
   ).bind(topPhotoId, entryId).run();
   if (env.PHOTOS) {
     if (ogImage) await env.PHOTOS.put(`og:${entryId}`, base64ToBytes(ogImage));
-    else await env.PHOTOS.delete(`og:${entryId}`);
+    else if (topPhotoId === null) await env.PHOTOS.delete(`og:${entryId}`);
+    // else: top photo unchanged/existing and no new OG supplied: keep og.
   }
   return topPhotoId;
 }
