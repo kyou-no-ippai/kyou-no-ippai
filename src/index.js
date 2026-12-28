@@ -4797,7 +4797,15 @@ function renderTop(origin, entries, params) {
   });
 }
 
-function renderDiary(origin, entry) {
+// Edit affordances are shown only to someone allowed to edit this entry.
+// Currently the only writer is the admin; when general-user diaries arrive,
+// this becomes an author check (entry author === logged-in user) so other
+// people's diaries never show an edit button.
+function canEditEntry(env, login, entry) {
+  return isAdminLogin(env, login);
+}
+
+function renderDiary(origin, entry, canEdit = false) {
   const url = `${origin}/diary/${entry.id}`;
   const desc = `${entry.hitokoto}（${entry.area}）`;
   const s = entry.scores || {};
@@ -4830,7 +4838,7 @@ ${url}`;
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
       <button class="sub" id="copyIntro">紹介文をコピー</button>
-      <a class="btn sub" href="/write?id=${entry.id}">この日記を編集</a>
+      ${canEdit ? `<a class="btn sub" href="/write?id=${entry.id}">この日記を編集</a>` : ""}
       <script>document.getElementById('copyIntro').addEventListener('click',function(){navigator.clipboard.writeText(${JSON.stringify(shareText).replace(/</g,'\\u003c')}).then(()=>this.textContent='紹介文をコピーしました')})</script>
     </p>
     ${diaryBanner()}`;
@@ -5864,7 +5872,8 @@ export default {
     if (diaryMatch) {
       const entry = await getEntry(env, Number(diaryMatch[1]));
       if (!entry || !entry.isPublic) return notFound();
-      return html(renderDiary(origin, entry));
+      const login = await sessionLogin(request, env);
+      return html(renderDiary(origin, entry, canEditEntry(env, login, entry)));
     }
 
     return notFound();
