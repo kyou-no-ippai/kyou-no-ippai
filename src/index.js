@@ -4048,6 +4048,15 @@ function isAdminLogin(env, login) {
   return adminLogins(env).includes(login);
 }
 
+// Only same-site paths may be used as the post-login destination
+// (prevents open redirects via ?next=https://evil.example/).
+function safeReturnPath(value) {
+  if (typeof value !== "string") return "";
+  if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "";
+  if (/[\s\u0000-\u001f]/.test(value)) return "";
+  return value;
+}
+
 const b64urlEncode = (bytes) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)))
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -4113,7 +4122,7 @@ async function isAuthorized(request, env) {
   return isAdminLogin(env, await sessionLogin(request, env));
 }
 
-async function handleLogin(request, env, origin) {
+async function handleLogin(request, env, origin, url) {
   if (!oauthConfigured(env)) {
     return new Response(layout({
       title: `ログイン未設定｜${DIARY_NAME}`,
@@ -4127,8 +4136,10 @@ async function handleLogin(request, env, origin) {
     }), { headers: { "content-type": "text/html; charset=utf-8" } });
   }
   const state = b64urlEncode(crypto.getRandomValues(new Uint8Array(24)));
+  const next = safeReturnPath(url ? url.searchParams.get("next") : "");
+  const statePayload = b64urlEncode(new TextEncoder().encode(JSON.stringify({ state, next })));
   const stateCookie =
-    `${STATE_COOKIE}=${state}.${await hmacSign(env, state)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`;
+    `${STATE_COOKIE}=${statePayload}.${await hmacSign(env, statePayload)}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`;
   const authorize = new URL("https://github.com/login/oauth/authorize");
   authorize.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
   authorize.searchParams.set("redirect_uri", `${origin}/auth/callback`);
@@ -4141,6 +4152,7 @@ async function handleLogin(request, env, origin) {
 }
 
 async function handleAuthCallback(request, env, origin, url) {
+  let next = "";
   const fail = (message, status = 403) => new Response(layout({
     title: `ログインできませんでした｜${DIARY_NAME}`,
     description: SITE_DESC,
@@ -4148,16 +4160,24 @@ async function handleAuthCallback(request, env, origin, url) {
     ogUrl: `${origin}/login`,
     noindex: true,
     body: `<p><a href="/">← 日記一覧へ</a></p><h1>ログインできませんでした</h1>
-      <p>${esc(message)}</p><p><a href="/login">もう一度ログインする</a></p>`,
+      <p>${esc(message)}</p><p><a href="/login${next ? `?next=${encodeURIComponent(next)}` : ""}">もう一度ログインする</a></p>`,
   }), { status, headers: { "content-type": "text/html; charset=utf-8" } });
 
   if (!oauthConfigured(env)) return fail("ログイン未設定です。", 503);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   const stateCookie = parseCookies(request)[STATE_COOKIE] || "";
-  const [cookieState, cookieSig] = stateCookie.split(".");
+  const [cookiePayload, cookieSig] = stateCookie.split(".");
+  let cookieState = cookiePayload || "";
+  try {
+    const data = JSON.parse(new TextDecoder().decode(b64urlDecode(cookiePayload || "")));
+    if (data && typeof data.state === "string") {
+      cookieState = data.state;
+      next = safeReturnPath(data.next);
+    }
+  } catch { /* legacy cookie: payload is the state itself */ }
   if (!code || !state || state !== cookieState ||
-      !timingSafeEqual(cookieSig || "", await hmacSign(env, state))) {
+      !timingSafeEqual(cookieSig || "", await hmacSign(env, cookiePayload || ""))) {
     return fail("認証の確認に失敗しました（state不一致）。");
   }
 
@@ -4187,14 +4207,14 @@ async function handleAuthCallback(request, env, origin, url) {
     return fail(`このアカウント（${user.login}）には管理者権限がありません。`);
   }
 
-  const headers = new Headers({ location: "/write" });
+  const headers = new Headers({ location: next || "/write" });
   headers.append("set-cookie", await makeSessionCookie(env, user.login));
   headers.append("set-cookie",
     `${STATE_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
   return new Response(null, { status: 302, headers });
 }
 
-function renderLoginGuide(origin) {
+function renderLoginGuide(origin, next = "") {
   return layout({
     title: `ログイン｜${DIARY_NAME}`,
     description: SITE_DESC,
@@ -4205,11 +4225,11 @@ function renderLoginGuide(origin) {
       <h1>${DIARY_NAME}</h1>
       <p><strong>日記を書くにはログインが必要です</strong></p>
       <p>入力フォームは管理者専用です。GitHubアカウントでログインしてください。</p>
-      <p><a href="/login"><button type="button">GitHubでログイン</button></a></p>`,
+      <p><a href="/login${next ? `?next=${encodeURIComponent(next)}` : ""}"><button type="button">GitHubでログイン</button></a></p>`,
   });
 }
 
-function layout({ title, description, ogImage, ogUrl, body, noindex = false, narrow = false }) {
+function layout({ title, description, ogImage, ogUrl, body, noindex = false, narrow = false, canonical = "", ogType = "article", jsonLd = null }) {
   const gaId = !noindex && /^G-[A-Z0-9]+$/.test(GA_MEASUREMENT_ID) ? GA_MEASUREMENT_ID : "";
   const gaTag = gaId ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${gaId}"></script>
 <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${gaId}');</script>
@@ -4230,16 +4250,20 @@ ${gaTag}
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="${MEDIA_NAME}">
-${noindex ? '<meta name="robots" content="noindex">' : ""}
+${noindex ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${esc(canonical || ogUrl)}">`}
+${jsonLd ? `<script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="${esc(ogImage)}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:url" content="${esc(ogUrl)}">
-<meta property="og:type" content="article">
+<meta property="og:type" content="${esc(ogType)}">
 <meta property="og:site_name" content="${MEDIA_NAME}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${esc(title)}">
+<meta name="twitter:description" content="${esc(description)}">
+<meta name="twitter:image" content="${esc(ogImage)}">
 <style>
 :root{
   --ink:#211c16; --ink-soft:#3a332a; --paper:#f6f1e7; --surface:#fffdf8;
@@ -4463,6 +4487,93 @@ function ogImageUrl(origin, entry) {
   return `${origin}/og/default.svg`;
 }
 
+// ---- SEO: canonical / JSON-LD / sitemap / robots -------------------------
+function isoDate(value) {
+  const v = String(value || "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const m = v.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (m) return `${m[1]}T${m[2]}Z`;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}
+
+function websiteJsonLd(origin) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: MEDIA_NAME,
+    alternateName: MEDIA_NAME_FULL,
+    url: `${origin}/`,
+    description: SITE_DESC,
+    inLanguage: "ja",
+  };
+}
+
+function diaryJsonLd(origin, entry) {
+  const url = `${origin}/diary/${entry.id}`;
+  const modified = isoDate(entry.updatedAt);
+  return {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: `${entry.shopName}｜${DIARY_NAME}`,
+    description: `${entry.hitokoto}（${entry.area}）`,
+    url,
+    mainEntityOfPage: url,
+    image: ogImageUrl(origin, entry),
+    datePublished: isoDate(entry.visitedOn) || undefined,
+    dateModified: modified || undefined,
+    author: { "@type": "Person", name: entry.nickname },
+    publisher: { "@type": "Organization", name: MEDIA_NAME, url: `${origin}/` },
+    about: {
+      "@type": "Restaurant",
+      name: entry.shopName,
+      address: entry.address || entry.area,
+    },
+    inLanguage: "ja",
+  };
+}
+
+function renderRobots(origin) {
+  return [
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /admin/",
+    "Disallow: /write",
+    "Disallow: /login",
+    "Disallow: /api/",
+    "",
+    `Sitemap: ${origin}/sitemap.xml`,
+    "",
+  ].join("\n");
+}
+
+function renderSitemap(origin, entries) {
+  const publicEntries = (entries || [])
+    .filter((e) => e.isPublic)
+    .slice()
+    .sort((a, b) => a.id - b.id);
+  const latest = publicEntries
+    .map((e) => isoDate(e.updatedAt))
+    .filter(Boolean)
+    .sort()
+    .pop();
+  const urls = [
+    { loc: `${origin}/`, lastmod: latest },
+    { loc: `${origin}/diary-about` },
+    { loc: `${origin}/contact` },
+    { loc: `${origin}/terms` },
+    { loc: `${origin}/privacy` },
+    ...publicEntries.map((e) => ({
+      loc: `${origin}/diary/${e.id}`,
+      lastmod: isoDate(e.updatedAt) || isoDate(e.visitedOn),
+    })),
+  ];
+  const items = urls.map((u) =>
+    `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${esc(u.lastmod)}</lastmod>` : ""}</url>`
+  ).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${items}\n</urlset>\n`;
+}
+
 
 function siteHeader() {
   return `<header class="site">
@@ -4680,6 +4791,8 @@ function renderTop(origin, entries, params) {
     description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`,
     ogUrl: `${origin}/`,
+    ogType: "website",
+    jsonLd: websiteJsonLd(origin),
     body,
   });
 }
@@ -4717,6 +4830,7 @@ ${url}`;
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
       <button class="sub" id="copyIntro">紹介文をコピー</button>
+      <a class="btn sub" href="/write?id=${entry.id}">この日記を編集</a>
       <script>document.getElementById('copyIntro').addEventListener('click',function(){navigator.clipboard.writeText(${JSON.stringify(shareText).replace(/</g,'\\u003c')}).then(()=>this.textContent='紹介文をコピーしました')})</script>
     </p>
     ${diaryBanner()}`;
@@ -4725,6 +4839,7 @@ ${url}`;
     description: desc,
     ogImage: ogImageUrl(origin, entry),
     ogUrl: url,
+    jsonLd: diaryJsonLd(origin, entry),
     body,
     narrow: true,
   });
@@ -5687,6 +5802,19 @@ export default {
       });
     }
 
+    if (url.pathname === "/robots.txt") {
+      return new Response(renderRobots(origin), {
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" },
+      });
+    }
+
+    if (url.pathname === "/sitemap.xml") {
+      const entries = await listEntries(env);
+      return new Response(renderSitemap(origin, entries), {
+        headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" },
+      });
+    }
+
     if (url.pathname.startsWith("/api/")) return handleApi(request, env, url);
 
     if (url.pathname === "/") {
@@ -5704,7 +5832,7 @@ export default {
 
     if (url.pathname === "/admin/messages") return handleAdminMessages(request, env, origin);
 
-    if (url.pathname === "/login") return handleLogin(request, env, origin);
+    if (url.pathname === "/login") return handleLogin(request, env, origin, url);
 
     if (url.pathname === "/auth/callback") return handleAuthCallback(request, env, origin, url);
 
@@ -5727,7 +5855,7 @@ export default {
       const login = await sessionLogin(request, env);
       if (!isAdminLogin(env, login) &&
           !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
-        return html(renderLoginGuide(origin));
+        return html(renderLoginGuide(origin, url.pathname + url.search));
       }
       return html(renderWrite(origin, login));
     }
