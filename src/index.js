@@ -4618,7 +4618,8 @@ ${url}`;
     <p class="note">★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。</p>
     <p class="row">
       <button onclick="navigator.clipboard.writeText('${url}').then(()=>this.textContent='URLをコピーしました')">URLをコピー</button>
-      <button class="sub" onclick="navigator.clipboard.writeText(${JSON.stringify(shareText)}).then(()=>this.textContent='紹介文をコピーしました')">紹介文をコピー</button>
+      <button class="sub" id="copyIntro">紹介文をコピー</button>
+      <script>document.getElementById('copyIntro').addEventListener('click',function(){navigator.clipboard.writeText(${JSON.stringify(shareText).replace(/</g,'\\u003c')}).then(()=>this.textContent='紹介文をコピーしました')})</script>
     </p>
     ${diaryBanner()}`;
   return layout({
