@@ -4263,6 +4263,18 @@ header.site .logo{font-family:var(--serif);font-size:24px;font-weight:700;letter
 header.site .logo span{color:var(--shu)}
 header.site nav{display:flex;gap:22px;flex-wrap:wrap;font-size:14px;letter-spacing:.06em}
 header.site nav a{color:var(--ink-soft)}
+header.site nav{align-items:center}
+header.site nav a.contact-link{font-size:12.5px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 13px;letter-spacing:.08em}
+.beta-notice{border:1px solid #e8cdbd;background:#fdf3ec;border-radius:6px;padding:16px 20px;margin:22px 0;display:flex;gap:16px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.beta-notice p{margin:0}
+.beta-notice .beta-label{font-size:11px;letter-spacing:.3em;color:var(--shu);font-weight:700}
+.hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}
+.legal h2{margin-top:38px}
+.legal li{margin:.35em 0}
+.msg-card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:18px 20px;margin:14px 0}
+.msg-card .msg-meta{color:var(--muted);font-size:13px}
+.msg-card .msg-body{white-space:pre-wrap;margin-top:10px}
+footer.site nav{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0}
 /* hero: photo background (/hero.jpg) with dark overlay for legibility */
 .hero{margin:28px 0 8px;border-radius:6px;overflow:hidden;color:#f6f1e7;
   background:
@@ -4356,6 +4368,7 @@ footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(-
   <div class="foot-logo">${MEDIA_NAME}</div>
   <p>${MEDIA_SUBTITLE}</p>
   ${gaId ? "<p>アクセス解析のため Google Analytics を使用しています。</p>" : ""}
+  <nav><a href="/contact">お問い合わせ</a><a href="/terms">免責事項</a><a href="/privacy">プライバシーポリシー</a></nav>
   <p>掲載している日記は、書いた人の個人的な記録です。★は公式の評価ではなく、書いた人の満足度です。営業時間・価格・メニュー等は訪問日時点のもので、変更される場合があります。ご来店前に店舗の公式情報をご確認ください。掲載内容に誤りがある場合は、確認のうえ訂正します。</p>
 </footer>
 </main></body>
@@ -4376,6 +4389,7 @@ function siteHeader() {
     <nav>
       <a href="/#areas">エリアで探す</a>
       <a href="/diary-about">日記を書く（${DIARY_NAME}）</a>
+      <a class="contact-link" href="/contact">お問い合わせ</a>
     </nav>
   </header>`;
 }
@@ -4387,12 +4401,21 @@ function diaryBanner() {
   </a>`;
 }
 
+function betaNotice() {
+  return `<div class="beta-notice">
+    <p><span class="beta-label">β版</span><br><strong>β版として公開中です。どんどんご意見やご感想などお送りください。</strong><br>
+    <span class="muted">使いにくいところ、載せてほしいエリア、掲載内容の訂正など、どんなことでも歓迎します。</span></p>
+    <a class="btn sub" href="/contact">ご意見を送る</a>
+  </div>`;
+}
+
 function renderDiaryAbout(origin) {
   const body = `
     ${siteHeader()}
     <p class="crumb"><a href="/">トップ</a> ＞ ${DIARY_NAME}</p>
     <h1>${DIARY_NAME}</h1>
     <p class="lead"><strong>食べた一杯を、次に迷ったときの答えにする日記機能です。</strong></p>
+    ${betaNotice()}
     <section>
       <h2>日記のメリット</h2>
       <ul class="merits">
@@ -4520,6 +4543,7 @@ function renderTop(origin, entries, params) {
       <p class="quote">「そろそろお昼だな！この近くでオススメラーメンってないかな？」</p>
       <div class="keywords"><span>エリアで探す</span><span>公開日記</span><span>駐車場・子連れ</span><span>また来たい記憶</span><span>${DIARY_NAME}</span></div>
     </div>
+    ${betaNotice()}
     <section>
       <h2>このメディアの目的と価値</h2>
       <p class="lead">${MEDIA_NAME}は、「今日はどこで食べよう？」にエリアごとの公開日記で答えるメディアです。点数で店を裁かず、駐車場・子連れ・価格帯・居心地など生活条件と、書いた人の「また来たい」で、今日の一杯を30秒で決められます。</p>
@@ -4639,6 +4663,7 @@ function renderWrite(origin, login) {
     <label>写真（最大3枚。長辺1600pxに縮小して保存します）</label>
     <div id="photoRows"></div>
     <p class="muted">「トップ写真」に選んだ写真が一覧と共有サムネイル（1200×630）に使われます。編集時に新しい写真を選ばなければ既存の写真を保持します。</p>
+    <p class="muted">※ 酷い誹謗中傷などを含む内容は、公開保留（非公開で保存）になる場合があります。通常の感想・批判や低評価が理由で保留になることはありません。</p>
     <label><input type="checkbox" id="isPublic" checked style="width:auto"> 公開する</label><br>
     <label><input type="checkbox" id="isFavorite" style="width:auto"> お気に入り</label>
     <p class="row"><button type="button" id="saveBtn">保存する</button>
@@ -4766,6 +4791,7 @@ function renderWrite(origin, login) {
       });
       var data = await res.json().catch(function(){return {};});
       if(!res.ok){ showMsg("保存できませんでした：" + (data.error || res.status)); return; }
+      if(data.moderationHeld){ showMsg(data.message || "内容を確認するため、公開保留（非公開）で保存しました。表現を見直して保存し直すと公開できます。"); return; }
       location.href = "/diary/" + data.id;
     };
     if (editId) {
@@ -4888,6 +4914,29 @@ async function savePhotos(env, entryId, photos, ogImage) {
   return topPhotoId;
 }
 
+// ---- Severe-abuse check (owner decision 2026-12-28) -----------------------
+// Only clear death wishes / threats of violence are held. Ordinary
+// criticism, complaints and low scores are never held by this check.
+const SEVERE_ABUSE_WORDS = [
+  "死ね", "死んでしまえ", "死んでください", "自殺しろ", "首を吊れ",
+  "殺す", "殺してやる", "ぶっ殺す", "殺害する", "くたばれ",
+];
+function findSevereAbuse(p) {
+  const hay = [
+    p.nickname, p.shopName, p.area, p.address, p.hitokoto, p.orderedItems,
+    p.body, p.ryugi, ...(p.tags || []), ...(p.conditions || []),
+  ].join(" ").replace(/[\s　]+/g, "");
+  return SEVERE_ABUSE_WORDS.find((w) => hay.includes(w)) || null;
+}
+// Returns { isPublic, moderationHeld } for a diary payload.
+function publicationState(p) {
+  const abuse = findSevereAbuse(p);
+  if (p.isPublic && abuse) return { isPublic: 0, moderationHeld: true };
+  return { isPublic: p.isPublic ? 1 : 0, moderationHeld: false };
+}
+const MODERATION_HELD_MESSAGE =
+  "酷い誹謗中傷とみられる表現が含まれていたため、公開保留（非公開）で保存しました。表現を見直して保存し直すと公開できます。";
+
 async function handleApi(request, env, url) {
   if (!(await isAuthorized(request, env))) {
     return json({ error: "unauthorized: admin login required (/login)" }, 403);
@@ -4901,6 +4950,7 @@ async function handleApi(request, env, url) {
     const p = await request.json().catch(() => null);
     const err = validatePayload(p);
     if (err) return json({ error: err }, 400);
+    const pub = publicationState(p);
     const inserted = await env.DB.prepare(
       `INSERT INTO diary_entries
        (nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
@@ -4910,11 +4960,14 @@ async function handleApi(request, env, url) {
       p.nickname || "リュウ", p.shopName, p.area || "", p.address || "", p.visitedOn || "",
       p.orderedItems || "", p.hitokoto || "", p.body || "", p.ryugi || "",
       JSON.stringify(p.tags || []), JSON.stringify(p.conditions || []),
-      JSON.stringify(p.scores || {}), p.isPublic ? 1 : 0, p.isFavorite ? 1 : 0
+      JSON.stringify(p.scores || {}), pub.isPublic, p.isFavorite ? 1 : 0
     ).run();
     const id = inserted.meta.last_row_id;
     if (p.photos) await savePhotos(env, id, p.photos, p.ogImage);
-    return json({ id }, 201);
+    return json({
+      id, isPublic: !!pub.isPublic, moderationHeld: pub.moderationHeld,
+      ...(pub.moderationHeld ? { message: MODERATION_HELD_MESSAGE } : {}),
+    }, 201);
   }
 
   if (idMatch && request.method === "GET") {
@@ -4928,6 +4981,7 @@ async function handleApi(request, env, url) {
     const p = await request.json().catch(() => null);
     const err = validatePayload(p);
     if (err) return json({ error: err }, 400);
+    const pub = publicationState(p);
     const updated = await env.DB.prepare(
       `UPDATE diary_entries SET nickname=?, shop_name=?, area=?, address=?, visited_on=?,
        ordered_items=?, hitokoto=?, body=?, ryugi=?, tags_json=?, conditions_json=?,
@@ -4936,11 +4990,14 @@ async function handleApi(request, env, url) {
       p.nickname || "リュウ", p.shopName, p.area || "", p.address || "", p.visitedOn || "",
       p.orderedItems || "", p.hitokoto || "", p.body || "", p.ryugi || "",
       JSON.stringify(p.tags || []), JSON.stringify(p.conditions || []),
-      JSON.stringify(p.scores || {}), p.isPublic ? 1 : 0, p.isFavorite ? 1 : 0, id
+      JSON.stringify(p.scores || {}), pub.isPublic, p.isFavorite ? 1 : 0, id
     ).run();
     if (!updated.meta.changes) return json({ error: "not found" }, 404);
     if (p.photos) await savePhotos(env, id, p.photos, p.ogImage);
-    return json({ id });
+    return json({
+      id, isPublic: !!pub.isPublic, moderationHeld: pub.moderationHeld,
+      ...(pub.moderationHeld ? { message: MODERATION_HELD_MESSAGE } : {}),
+    });
   }
 
   if (idMatch && request.method === "DELETE") {
@@ -5125,6 +5182,247 @@ async function handleImportSeed2(request, env, origin) {
   }), { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
+// ---- Contact form / legal pages (owner decision 2026-12-28) ---------------
+// β版として公開中: opinions are collected via /contact, stored in D1
+// (contact_messages) and readable only by an admin at /admin/messages.
+// No sales on this site, so no 特定商取引法表記 is published.
+const CONTACT_CATEGORIES = ["ご意見・ご感想", "掲載内容の訂正・削除依頼", "店舗の方から", "その他"];
+
+async function ensureContactTable(env) {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS contact_messages (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       name TEXT NOT NULL DEFAULT '',
+       email TEXT NOT NULL DEFAULT '',
+       category TEXT NOT NULL DEFAULT '',
+       message TEXT NOT NULL,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+}
+
+function renderContact(origin, { error = "", values = {} } = {}) {
+  const v = (k) => esc(values[k] || "");
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ お問い合わせ</p>
+    <h1>お問い合わせ</h1>
+    <p class="lead"><strong>β版として公開中です。どんどんご意見やご感想などお送りください。</strong></p>
+    <p>使いにくいところ、載せてほしいエリア・お店、掲載内容の訂正・削除のご依頼など、どんなことでも歓迎します。お名前とメールアドレスは任意です（返信が必要な場合のみご記入ください）。</p>
+    ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
+    <form method="post" action="/contact">
+      <label>お名前（任意）<input name="name" value="${v("name")}" maxlength="100" autocomplete="name"></label>
+      <label>メールアドレス（任意・返信が必要な場合）<input name="email" type="email" value="${v("email")}" maxlength="200" autocomplete="email"></label>
+      <label>種別<select name="category">
+        ${CONTACT_CATEGORIES.map((c) => `<option value="${esc(c)}"${values.category === c ? " selected" : ""}>${esc(c)}</option>`).join("")}
+      </select></label>
+      <label>本文（必須）<textarea name="message" rows="8" maxlength="5000" required placeholder="ご意見・ご感想をお書きください">${v("message")}</textarea></label>
+      <div class="hp-field" aria-hidden="true"><label>ウェブサイト<input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <p class="muted">送信いただいた内容は、お問い合わせへの対応とサイト改善のために利用します。詳しくは<a href="/privacy">プライバシーポリシー</a>をご覧ください。</p>
+      <p><button type="submit">送信する</button></p>
+    </form>`;
+  return layout({
+    title: `お問い合わせ｜${MEDIA_NAME}`,
+    description: `${MEDIA_NAME}はβ版として公開中です。ご意見・ご感想、掲載内容の訂正依頼などをこちらからお送りください。`,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/contact`,
+    body,
+    narrow: true,
+  });
+}
+
+function renderContactDone(origin) {
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ お問い合わせ</p>
+    <h1>送信ありがとうございました</h1>
+    <p class="lead">ご意見を受け付けました。β版を育てる参考にさせていただきます。</p>
+    <p>返信が必要な内容でメールアドレスをご記入いただいた場合は、確認のうえご連絡します。内容によってはお返事できない場合があります。</p>
+    <p class="row"><a class="btn" href="/">トップへ戻る</a> <a class="btn sub" href="/contact">もう一件送る</a></p>`;
+  return layout({
+    title: `送信完了｜お問い合わせ｜${MEDIA_NAME}`,
+    description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/contact`,
+    noindex: true,
+    body,
+    narrow: true,
+  });
+}
+
+async function handleContact(request, env, origin) {
+  if (request.method === "GET") {
+    return new Response(renderContact(origin), {
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  const form = await request.formData().catch(() => null);
+  const values = {
+    name: String((form && form.get("name")) || "").trim().slice(0, 100),
+    email: String((form && form.get("email")) || "").trim().slice(0, 200),
+    category: String((form && form.get("category")) || ""),
+    message: String((form && form.get("message")) || "").trim().slice(0, 5000),
+  };
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  // Honeypot: bots fill the hidden field. Pretend success, save nothing.
+  if (form && String(form.get("website") || "").trim()) {
+    return html(renderContactDone(origin));
+  }
+  if (!values.message) {
+    return html(renderContact(origin, { error: "本文を入力してください。", values }), 400);
+  }
+  if (values.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) {
+    return html(renderContact(origin, { error: "メールアドレスの形式をご確認ください。", values }), 400);
+  }
+  if (!CONTACT_CATEGORIES.includes(values.category)) values.category = "その他";
+  if (!env || !env.DB) {
+    return html(renderContact(origin, {
+      error: "現在お問い合わせを受け付けられません。時間をおいて再度お試しください。", values,
+    }), 503);
+  }
+  await ensureContactTable(env);
+  await env.DB.prepare(
+    "INSERT INTO contact_messages (name, email, category, message) VALUES (?, ?, ?, ?)"
+  ).bind(values.name, values.email, values.category, values.message).run();
+  return html(renderContactDone(origin));
+}
+
+async function handleAdminMessages(request, env, origin) {
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
+  const login = await sessionLogin(request, env);
+  if (!isAdminLogin(env, login)) {
+    return html(layout({
+      title: `お問い合わせ一覧｜${MEDIA_NAME}`,
+      description: SITE_DESC,
+      ogImage: `${origin}/og/default.svg`,
+      ogUrl: `${origin}/admin/messages`,
+      noindex: true,
+      body: `<p><a href="/">← トップへ</a></p><h1>お問い合わせ一覧</h1>
+        <p>このページは管理者ログインが必要です。</p>
+        <p><a class="btn" href="/login">GitHubでログイン</a></p>`,
+      narrow: true,
+    }), 403);
+  }
+  if (!env || !env.DB) {
+    return html(layout({
+      title: `お問い合わせ一覧｜${MEDIA_NAME}`,
+      description: SITE_DESC,
+      ogImage: `${origin}/og/default.svg`,
+      ogUrl: `${origin}/admin/messages`,
+      noindex: true,
+      body: `<p><a href="/">← トップへ</a></p><h1>お問い合わせ一覧</h1>
+        <p>D1（DB）が未設定のため表示できません。</p>`,
+      narrow: true,
+    }), 503);
+  }
+  await ensureContactTable(env);
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM contact_messages ORDER BY id DESC LIMIT 200"
+  ).all();
+  const rows = results || [];
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ お問い合わせ一覧（管理者）</p>
+    <h1>お問い合わせ一覧</h1>
+    <p class="muted">${esc(login)} でログイン中｜全${rows.length}件（新しい順・最大200件）｜<a href="/logout">ログアウト</a></p>
+    ${rows.length ? rows.map((r) => `
+    <div class="msg-card">
+      <div class="msg-meta">#${r.id}｜${esc(r.created_at)}（UTC）｜${esc(r.category)}</div>
+      <div><strong>${esc(r.name || "（名前なし）")}</strong>${r.email ? `｜<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : ""}</div>
+      <div class="msg-body">${esc(r.message)}</div>
+    </div>`).join("") : "<p>まだお問い合わせはありません。</p>"}`;
+  return html(layout({
+    title: `お問い合わせ一覧｜${MEDIA_NAME}`,
+    description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/admin/messages`,
+    noindex: true,
+    body,
+    narrow: true,
+  }));
+}
+
+function renderTerms(origin) {
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ 免責事項</p>
+    <div class="legal">
+    <h1>免責事項</h1>
+    <p>${MEDIA_NAME}（以下「当サイト」）はβ版として公開中であり、内容・機能は予告なく変更される場合があります。当サイトのご利用にあたっては、以下の点をご了承ください。</p>
+    <h2>掲載内容について</h2>
+    <ul>
+      <li>掲載している日記は、書いた人の個人的な記録・感想です。店舗や当サイトの公式見解ではありません。</li>
+      <li>★は公式の評価・順位ではなく、書いた人の満足度です。</li>
+      <li>営業時間・価格・メニュー・住所などの情報は訪問日時点のもので、変更・移転・閉店している場合があります。ご来店前に店舗の公式情報をご確認ください。</li>
+      <li>掲載内容の正確性・完全性を保証するものではありません。掲載内容をもとに行動された結果について、当サイトは責任を負いかねます。</li>
+    </ul>
+    <h2>投稿内容について</h2>
+    <ul>
+      <li>日記の内容についての責任は、書いた人に帰属します。</li>
+      <li>酷い誹謗中傷、脅迫、法令や公序良俗に反する内容は、公開を保留・非公開・削除する場合があります。通常の感想・批判や低評価が理由で公開を止めることはありません。</li>
+      <li>掲載内容に誤りがある場合や、権利侵害のおそれがある場合は、確認のうえ訂正・削除します。<a href="/contact">お問い合わせ</a>からご連絡ください。</li>
+    </ul>
+    <h2>その他</h2>
+    <ul>
+      <li>当サイトは販売を行っていないため、特定商取引法に基づく表記は掲載していません。</li>
+      <li>本免責事項は、必要に応じて予告なく改定する場合があります。</li>
+    </ul>
+    <p class="muted">制定日：2026年12月28日</p>
+    </div>`;
+  return layout({
+    title: `免責事項｜${MEDIA_NAME}`,
+    description: `${MEDIA_NAME}の免責事項。日記は個人の記録であり、★は公式評価ではありません。情報は訪問日時点のものです。`,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/terms`,
+    body,
+    narrow: true,
+  });
+}
+
+function renderPrivacy(origin) {
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ プライバシーポリシー</p>
+    <div class="legal">
+    <h1>プライバシーポリシー</h1>
+    <p>${MEDIA_NAME}（以下「当サイト」）における情報の取り扱いは、以下のとおりです。</p>
+    <h2>公開された内容について</h2>
+    <p>公開設定で投稿された日記（ニックネーム、店名、写真、感想など）は、公開情報として扱います。公開された内容は本ポリシーの対象外であり、誰でも閲覧・共有できます。公開したくない内容は、非公開設定で保存してください。</p>
+    <h2>お問い合わせで取得する情報</h2>
+    <ul>
+      <li>取得する情報：お名前（任意）、メールアドレス（任意）、種別、本文。</li>
+      <li>利用目的：お問い合わせへの返信、掲載内容の訂正・削除への対応、サイト改善の参考とするため。</li>
+      <li>取得した情報を、第三者へ販売することはありません。法令に基づく場合を除き、本人の同意なく第三者に提供しません。</li>
+    </ul>
+    <h2>アクセス解析とCookieについて</h2>
+    <ul>
+      <li>当サイトは、利用状況の把握のため Google Analytics を使用しています。Google Analytics はCookieを用いて、個人を特定しない形でアクセス情報を収集します。</li>
+      <li>管理者ログインの維持のため、セッションCookieを使用します。</li>
+      <li>Cookieはブラウザの設定で無効化できます。その場合、一部機能が使えなくなることがあります。</li>
+    </ul>
+    <h2>削除・訂正のご依頼</h2>
+    <p>掲載内容やお問い合わせ情報の削除・訂正をご希望の場合は、<a href="/contact">お問い合わせフォーム</a>からご連絡ください。内容を確認のうえ対応します。</p>
+    <h2>改定について</h2>
+    <p>本ポリシーは、必要に応じて予告なく改定する場合があります。改定後の内容は当ページに掲載した時点で効力を持ちます。</p>
+    <p class="muted">制定日：2026年12月28日</p>
+    </div>`;
+  return layout({
+    title: `プライバシーポリシー｜${MEDIA_NAME}`,
+    description: `${MEDIA_NAME}のプライバシーポリシー。公開された日記は公開情報として扱い、お問い合わせ情報は返信と改善のために利用します。`,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/privacy`,
+    body,
+    narrow: true,
+  });
+}
+
+
 export default {
   async fetch(request, env) {
     GA_MEASUREMENT_ID = (env && env.GA_MEASUREMENT_ID) || "";
@@ -5193,6 +5491,14 @@ export default {
     }
 
     if (url.pathname === "/diary-about") return html(renderDiaryAbout(origin));
+
+    if (url.pathname === "/contact") return handleContact(request, env, origin);
+
+    if (url.pathname === "/terms") return html(renderTerms(origin));
+
+    if (url.pathname === "/privacy") return html(renderPrivacy(origin));
+
+    if (url.pathname === "/admin/messages") return handleAdminMessages(request, env, origin);
 
     if (url.pathname === "/login") return handleLogin(request, env, origin);
 
