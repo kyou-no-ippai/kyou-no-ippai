@@ -4625,9 +4625,9 @@ function betaNotice() {
     <span class="muted">使いにくいところ、載せてほしいエリア、掲載内容の訂正など、どんなことでも歓迎します。</span></p>
     <a class="btn sub" href="/contact">意見・要望を送る</a>
     <div class="pwa-install">
-      <p><strong>スマホにアプリとして入れる</strong>と、ホーム画面からすぐ開けて使い勝手を試せます。</p>
+      <p><strong>ホーム画面に追加</strong>すると、アイコンからすぐ開けて使い勝手を試せます。</p>
       <details class="pwa-install-details">
-        <summary class="btn pwa-install-btn">アプリをインストール</summary>
+        <summary class="btn pwa-install-btn">ホーム画面に追加</summary>
         <div class="pwa-install-guide">
           <p class="pwa-safari-warning" hidden></p>
           <p><strong>ホーム画面への追加手順</strong></p>
