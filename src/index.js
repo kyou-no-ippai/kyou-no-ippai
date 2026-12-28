@@ -4275,7 +4275,13 @@ header.site nav a.contact-link{font-size:12.5px;border:1px solid var(--line);bac
 .beta-notice .beta-label{font-size:11px;letter-spacing:.3em;color:var(--shu);font-weight:700}
 .beta-notice .pwa-install{flex-basis:100%;border-top:1px dashed #e8cdbd;padding-top:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
 .beta-notice .pwa-install p{font-size:14px;color:var(--ink-soft)}
-.beta-notice .pwa-install .pwa-ios-guide{display:none}
+.beta-notice .pwa-install-details{flex-basis:100%}
+.beta-notice .pwa-install-btn{list-style:none;width:fit-content}
+.beta-notice .pwa-install-btn::-webkit-details-marker{display:none}
+.beta-notice .pwa-install-guide{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px 18px;font-size:14.5px;color:var(--ink-soft)}
+.beta-notice .pwa-install-guide ol{margin:8px 0;padding-left:1.4em}
+.beta-notice .pwa-install-guide li{margin:.3em 0}
+.beta-notice .pwa-safari-warning{color:var(--shu-dark);font-weight:700}
 .hp-field{position:absolute;left:-9999px;top:auto;width:1px;height:1px;overflow:hidden}
 .legal h2{margin-top:38px}
 .legal li{margin:.35em 0}
@@ -4394,26 +4400,52 @@ if ("serviceWorker" in navigator) {
   var standalone = window.matchMedia("(display-mode: standalone)").matches
     || window.navigator.standalone === true;
   if (standalone) { boxes.forEach(function (b) { b.style.display = "none"; }); return; }
-  var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  var ua = navigator.userAgent || "";
+  var isIOS = /iPhone|iPad|iPod/.test(ua)
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  if (isIOS) {
-    document.querySelectorAll(".pwa-ios-guide").forEach(function (el) { el.style.display = "block"; });
-  }
+  // In-app browsers (LINE / Instagram / Facebook / X / WeChat etc.) and
+  // non-Safari iOS browsers cannot add to the home screen: guide to Safari.
+  var inApp = /Line\\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger|KAKAOTALK|Snapchat|TikTok|musical_ly/i.test(ua);
+  var iosNonSafari = isIOS && /CriOS|FxiOS|EdgiOS|OPiOS|OPT\\/|YaBrowser|DuckDuckGo/i.test(ua);
+  var needsSafari = isIOS && (inApp || iosNonSafari);
+  var isAndroid = /Android/i.test(ua);
+  document.querySelectorAll(".pwa-install-guide").forEach(function (guide) {
+    var warning = guide.querySelector(".pwa-safari-warning");
+    if (warning && needsSafari) {
+      warning.hidden = false;
+      warning.textContent = inApp
+        ? "いまはアプリ内のブラウザで開いているため、このままではホーム画面に追加できません。まずSafariでこのページを開いてください（右上などのメニューから「Safariで開く」を選ぶか、URLをコピーしてSafariに貼り付けてください）。"
+        : "いまのブラウザではホーム画面に追加できません。まずSafariでこのページを開いてください（URLをコピーしてSafariに貼り付けてください）。";
+    }
+    var steps = guide.querySelector(".pwa-install-steps");
+    if (steps && !isIOS) {
+      steps.innerHTML = isAndroid
+        ? "<li>Chromeでこのページを開く</li><li>右上のメニュー（︙）をタップ</li><li>「アプリをインストール」または「ホーム画面に追加」を選ぶ</li><li>「インストール」／「追加」をタップ</li>"
+        : "<li>スマホのブラウザ（iPhoneはSafari、AndroidはChrome）でこのページを開く</li><li>iPhone：共有ボタン（□に↑）→「ホーム画面に追加」→「追加」</li><li>Android：右上メニュー（︙）→「アプリをインストール」／「ホーム画面に追加」</li>";
+    }
+  });
   var deferred = null;
+  // The install control is a <details> summary, so tapping it always
+  // expands the step-by-step guide (iOS has no install prompt API).
+  // When Chrome offers a real install prompt, intercept the tap and
+  // show that instead.
+  document.querySelectorAll(".pwa-install-btn").forEach(function (btn) {
+    btn.addEventListener("click", function (e) {
+      if (!deferred) return; // let the guide expand/collapse
+      e.preventDefault();
+      var promptEvent = deferred;
+      deferred = null;
+      promptEvent.prompt();
+      promptEvent.userChoice.then(function (choice) {
+        if (choice && choice.outcome === "accepted") {
+          boxes.forEach(function (b) { b.style.display = "none"; });
+        }
+      }).catch(function () {});
+    });
+  });
   window.addEventListener("beforeinstallprompt", function (e) {
     e.preventDefault();
     deferred = e;
-    document.querySelectorAll(".pwa-install-btn").forEach(function (btn) {
-      btn.hidden = false;
-      btn.addEventListener("click", function () {
-        if (!deferred) return;
-        deferred.prompt();
-        deferred.userChoice.then(function () {
-          deferred = null;
-          document.querySelectorAll(".pwa-install-btn").forEach(function (b) { b.hidden = true; });
-        });
-      });
-    });
   });
   window.addEventListener("appinstalled", function () {
     boxes.forEach(function (b) { b.style.display = "none"; });
@@ -4454,11 +4486,23 @@ function betaNotice() {
   return `<div class="beta-notice">
     <p><span class="beta-label">β版</span><br><strong>β版として公開中です。どんどんご意見やご感想などお送りください。</strong><br>
     <span class="muted">使いにくいところ、載せてほしいエリア、掲載内容の訂正など、どんなことでも歓迎します。</span></p>
-    <a class="btn sub" href="/contact">ご意見を送る</a>
+    <a class="btn sub" href="/contact">意見・要望を送る</a>
     <div class="pwa-install">
       <p><strong>スマホにアプリとして入れる</strong>と、ホーム画面からすぐ開けて使い勝手を試せます。</p>
-      <button type="button" class="pwa-install-btn" hidden>アプリをインストール</button>
-      <p class="pwa-ios-guide">iPhoneの方は、Safariの共有ボタン（□に↑）→「ホーム画面に追加」を選んでください。</p>
+      <details class="pwa-install-details">
+        <summary class="btn pwa-install-btn">アプリをインストール</summary>
+        <div class="pwa-install-guide">
+          <p class="pwa-safari-warning" hidden></p>
+          <p><strong>ホーム画面への追加手順</strong></p>
+          <ol class="pwa-install-steps">
+            <li>Safariでこのページを開く</li>
+            <li>共有ボタン（□に↑）をタップ</li>
+            <li>「ホーム画面に追加」を選ぶ</li>
+            <li>右上の「追加」をタップ</li>
+          </ol>
+          <p class="muted">追加すると、ホーム画面のアイコンからアプリのように開けます。</p>
+        </div>
+      </details>
     </div>
   </div>`;
 }
