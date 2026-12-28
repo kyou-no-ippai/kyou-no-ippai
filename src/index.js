@@ -4832,6 +4832,12 @@ function canEditEntry(env, login, entry) {
   return isAdminLogin(env, login);
 }
 
+// Diary entries whose photos are illustrative images rather than real photos
+// (owner instruction 2026-12-28). Remove an ID here once its photos are
+// replaced with real ones. IDs: 6 おちかラーメン, 8 博多一双, 9 博多一幸舎,
+// 10 博多一成一代, 11 ラーメン内田家, 12 博多元気一杯.
+const IMAGE_PHOTO_ENTRY_IDS = new Set([6, 8, 9, 10, 11, 12]);
+
 function renderDiary(origin, entry, canEdit = false) {
   const url = `${origin}/diary/${entry.id}`;
   const desc = `${entry.hitokoto}（${entry.area}）`;
@@ -4852,6 +4858,7 @@ ${url}`;
     </div>
     <p class="muted">${esc(entry.area)}｜${esc(entry.address)}<br>訪問日 ${esc(entry.visitedOn)}（訪問日時点の記録です）｜${esc(entry.nickname)}の日記</p>
     ${photos}
+    ${IMAGE_PHOTO_ENTRY_IDS.has(entry.id) && (entry.photoIds || []).length ? '<p class="muted" style="font-size:13px;margin-top:-8px">※写真はイメージです</p>' : ""}
     <p class="hitokoto-big">${esc(entry.hitokoto)}</p>
     <p><strong>注文</strong>　${esc(entry.orderedItems)}</p>
     <p style="white-space:pre-wrap">${esc(entry.body)}</p>
@@ -5774,6 +5781,7 @@ function renderTerms(origin) {
       <li>★は公式の評価・順位ではなく、書いた人の満足度です。</li>
       <li>営業時間・価格・メニュー・住所などの情報は訪問日時点のもので、変更・移転・閉店している場合があります。ご来店前に店舗の公式情報をご確認ください。</li>
       <li>掲載内容の正確性・完全性を保証するものではありません。掲載内容をもとに行動された結果について、当サイトは責任を負いかねます。</li>
+      <li>一部の見本日記では、写真はイメージ画像を使用しています（該当日記には「※写真はイメージです」と表示しています）。</li>
     </ul>
     <h2>投稿内容について</h2>
     <ul>
