@@ -4381,7 +4381,7 @@ function renderMemberLogin(origin, { error = "", values = {}, next = "" } = {}) 
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-async function handleRegister(request, env, origin, url) {
+async function handleRegister(request, env, origin, url, ctx) {
   const next = safeReturnPath(url.searchParams.get("next")) || "/write";
   const html = (body, status = 200) => new Response(body, {
     status, headers: { "content-type": "text/html; charset=utf-8" },
@@ -4421,6 +4421,7 @@ async function handleRegister(request, env, origin, url) {
   } catch {
     return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
   }
+  scheduleBackup(ctx, backupUser(env, inserted.meta.last_row_id));
   const headers = new Headers({ location: next });
   headers.append("set-cookie", await makeMemberCookie(env, {
     id: inserted.meta.last_row_id, nickname: values.nickname,
@@ -5582,8 +5583,10 @@ async function savePhotos(env, entryId, photos, ogImage) {
     order++;
     if (photoId !== null && (photo.isTop || topPhotoId === null)) topPhotoId = photoId;
   }
+  const removedPhotoIds = [];
   for (const row of old.results || []) {
     if (keepIds.has(row.id)) continue;
+    removedPhotoIds.push(row.id);
     if (env.PHOTOS) await env.PHOTOS.delete(`photo:${row.id}`);
     await env.DB.prepare("DELETE FROM photos WHERE id = ?").bind(row.id).run();
   }
@@ -5595,7 +5598,289 @@ async function savePhotos(env, entryId, photos, ogImage) {
     else if (topPhotoId === null) await env.PHOTOS.delete(`og:${entryId}`);
     // else: top photo unchanged/existing and no new OG supplied: keep og.
   }
-  return topPhotoId;
+  return { topPhotoId, removedPhotoIds };
+}
+
+
+// ---- Instant backup to a private GitHub repo ------------------------------
+// Every member registration and diary create/edit/delete (including photo
+// changes) is mirrored immediately (ctx.waitUntil) to a separate private
+// GitHub repository, so user diaries survive loss of the Cloudflare side.
+// Env: BACKUP_REPO (default kyou-no-ippai/ramen-backup),
+// GITHUB_BACKUP_TOKEN (Worker secret; unset = backup skipped, site works).
+// Management numbers: member U000001, diary D000001, photo P000001.
+// Paths: users/U000001.json, diaries/D000001.json,
+// photos/D000001/P000001.jpg, ogp/D000001.jpg, README.md.
+// Deletion replaces the diary JSON with a deleted_at marker; photo files
+// are kept (recorded in the marker) and history lives in Git commits.
+// Failures never fail the main response; they are recorded in D1
+// backup_log and shown at /admin/backup with a full re-sync button.
+const BACKUP_README = `# ラーメン地図 バックアップ保管庫
+
+サイト本体（Cloudflare D1/KV）とは別に、会員・日記・写真を即時二重保存する非公開リポジトリです。外部ユーザーの日記は一生物のコンテンツとして扱い、ここが復元の正本になります。
+
+## 管理番号ルール
+- 会員: \`U000001\`（users.id から生成）
+- 日記: \`D000001\`（diary_entries.id から生成）
+- 写真: \`P000001\`（photos.id から生成）
+
+## パス
+- \`users/U000001.json\` … 会員（メール・ニックネーム・登録日。パスワードハッシュは含めない）
+- \`diaries/D000001.json\` … 日記本文全項目・会員管理番号・写真管理番号一覧・公開状態・更新時刻
+- \`photos/D000001/P000001.jpg\` … 写真本体
+- \`ogp/D000001.jpg\` … シェア用OGP画像
+- 削除された日記は \`diaries/D000001.json\` が \`deleted_at\` 付きマーカーに置換される（写真ファイルは消さず、マーカーに記録。履歴はGitコミット履歴で追える）
+
+## 復元手順
+1. \`users/*.json\` から会員を再作成する。パスワードは保管していないため、復元時はパスワード再設定が必要。
+2. \`diaries/*.json\`（削除マーカーを除く）から日記を再作成し、会員管理番号で紐づける。
+3. \`photos/Dxxxxxx/Pxxxxxx.jpg\` と \`ogp/Dxxxxxx.jpg\` を写真ストレージへ戻し、トップ写真（topPhotoNo）を設定する。
+4. 公開状態（isPublic）と更新時刻をJSONどおりに戻す。
+`;
+
+const mgmtNo = (prefix, id) => prefix + String(Number(id) || 0).padStart(6, "0");
+const backupRepo = (env) => (env && env.BACKUP_REPO) || "kyou-no-ippai/ramen-backup";
+const backupConfigured = (env) => !!(env && env.GITHUB_BACKUP_TOKEN);
+
+let backupLogReady = false;
+async function ensureBackupLog(env) {
+  if (backupLogReady || !env || !env.DB) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS backup_log (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       kind TEXT NOT NULL,
+       path TEXT NOT NULL,
+       status TEXT NOT NULL,
+       detail TEXT NOT NULL DEFAULT '',
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+  backupLogReady = true;
+}
+async function logBackup(env, kind, path, status, detail = "") {
+  try {
+    await ensureBackupLog(env);
+    if (env && env.DB) {
+      await env.DB.prepare(
+        "INSERT INTO backup_log (kind, path, status, detail) VALUES (?, ?, ?, ?)"
+      ).bind(kind, path, status, String(detail).slice(0, 500)).run();
+    }
+  } catch { /* logging must never break the site */ }
+}
+
+function bytesToBase64(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) {
+    bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+// PUT one file via GitHub Contents API (fetch existing sha first).
+async function githubPutFile(env, path, contentBytes, message) {
+  const repo = backupRepo(env);
+  const api = `https://api.github.com/repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}`;
+  const headers = {
+    authorization: `Bearer ${env.GITHUB_BACKUP_TOKEN}`,
+    accept: "application/vnd.github+json",
+    "x-github-api-version": "2022-11-28",
+    "user-agent": "ramen-chizu-backup",
+  };
+  let sha;
+  const head = await fetch(api, { headers });
+  if (head.ok) {
+    const data = await head.json().catch(() => ({}));
+    sha = data.sha;
+  } else if (head.status !== 404) {
+    throw new Error(`GitHub GET ${path}: HTTP ${head.status}`);
+  }
+  const res = await fetch(api, {
+    method: "PUT",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({
+      message,
+      content: bytesToBase64(contentBytes),
+      ...(sha ? { sha } : {}),
+    }),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    throw new Error(`GitHub PUT ${path}: HTTP ${res.status} ${text.slice(0, 200)}`);
+  }
+}
+
+// Mirror one file; returns true/false, never throws.
+async function backupFile(env, kind, path, content, message) {
+  if (!backupConfigured(env)) {
+    await logBackup(env, kind, path, "skipped", "GITHUB_BACKUP_TOKEN未設定");
+    return false;
+  }
+  try {
+    const bytes = typeof content === "string"
+      ? new TextEncoder().encode(content) : content;
+    await githubPutFile(env, path, bytes, message);
+    await logBackup(env, kind, path, "ok");
+    return true;
+  } catch (err) {
+    await logBackup(env, kind, path, "failed", err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+function scheduleBackup(ctx, promise) {
+  const guarded = Promise.resolve(promise).catch(() => {});
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(guarded);
+  return guarded;
+}
+
+async function backupUser(env, userId) {
+  const row = await env.DB.prepare(
+    "SELECT id, email, nickname, created_at FROM users WHERE id = ?"
+  ).bind(userId).first();
+  if (!row) return false;
+  const no = mgmtNo("U", row.id);
+  const data = {
+    managementNo: no, id: row.id, email: row.email,
+    nickname: row.nickname, createdAt: row.created_at,
+    backedUpAt: new Date().toISOString(),
+  };
+  return backupFile(env, "user", `users/${no}.json`,
+    JSON.stringify(data, null, 2), `backup user ${no}`);
+}
+
+async function backupDiary(env, entryId, { deletedPhotoIds = [] } = {}) {
+  const row = await env.DB.prepare("SELECT * FROM diary_entries WHERE id = ?")
+    .bind(entryId).first();
+  if (!row) return false;
+  const photos = await env.DB.prepare(
+    "SELECT id, sort_order FROM photos WHERE entry_id = ? ORDER BY sort_order, id"
+  ).bind(entryId).all();
+  const photoRows = photos.results || [];
+  const no = mgmtNo("D", row.id);
+  let allOk = true;
+  for (const ph of photoRows) {
+    const pNo = mgmtNo("P", ph.id);
+    const bytes = env.PHOTOS ? await env.PHOTOS.get(`photo:${ph.id}`, "arrayBuffer") : null;
+    if (!bytes) {
+      await logBackup(env, "photo", `photos/${no}/${pNo}.jpg`, "failed", "KVに写真がありません");
+      allOk = false;
+      continue;
+    }
+    if (!await backupFile(env, "photo", `photos/${no}/${pNo}.jpg`,
+      new Uint8Array(bytes), `backup photo ${pNo} (${no})`)) allOk = false;
+  }
+  const og = env.PHOTOS ? await env.PHOTOS.get(`og:${entryId}`, "arrayBuffer") : null;
+  if (og) {
+    if (!await backupFile(env, "ogp", `ogp/${no}.jpg`,
+      new Uint8Array(og), `backup ogp ${no}`)) allOk = false;
+  }
+  const data = {
+    managementNo: no, id: row.id,
+    userManagementNo: row.user_id ? mgmtNo("U", row.user_id) : null,
+    userId: row.user_id ?? null,
+    nickname: row.nickname, shopName: row.shop_name, area: row.area,
+    address: row.address, visitedOn: row.visited_on,
+    orderedItems: row.ordered_items, hitokoto: row.hitokoto,
+    body: row.body, ryugi: row.ryugi,
+    tags: parseJson(row.tags_json, []),
+    conditions: parseJson(row.conditions_json, []),
+    scores: parseJson(row.scores_json, {}),
+    isPublic: !!row.is_public, isFavorite: !!row.is_favorite,
+    topPhotoNo: row.top_photo_id ? mgmtNo("P", row.top_photo_id) : null,
+    topPhotoId: row.top_photo_id ?? null,
+    photoNos: photoRows.map((ph) => mgmtNo("P", ph.id)),
+    photoIds: photoRows.map((ph) => ph.id),
+    deletedPhotoNos: deletedPhotoIds.map((id) => mgmtNo("P", id)),
+    createdAt: row.created_at ?? null, updatedAt: row.updated_at ?? null,
+    backedUpAt: new Date().toISOString(),
+  };
+  if (!await backupFile(env, "diary", `diaries/${no}.json`,
+    JSON.stringify(data, null, 2), `backup diary ${no}`)) allOk = false;
+  return allOk;
+}
+
+async function backupDiaryDeleted(env, entry, photoIds) {
+  const no = mgmtNo("D", entry.id);
+  const data = {
+    managementNo: no, id: entry.id, deleted: true,
+    deleted_at: new Date().toISOString(),
+    userManagementNo: entry.userId ? mgmtNo("U", entry.userId) : null,
+    nickname: entry.nickname, shopName: entry.shopName,
+    photoNos: (photoIds || []).map((id) => mgmtNo("P", id)),
+    note: "写真ファイルは保管庫に残しています。履歴はGitコミット履歴で追えます。",
+  };
+  return backupFile(env, "diary-delete", `diaries/${no}.json`,
+    JSON.stringify(data, null, 2), `backup diary deleted ${no}`);
+}
+
+// Full re-sync: README + every user + every diary/photo (incl. seed 12).
+async function syncAllBackup(env) {
+  const result = { users: 0, diaries: 0, failed: 0 };
+  if (!await backupFile(env, "readme", "README.md", BACKUP_README, "backup README")) result.failed++;
+  await ensureUserSchema(env);
+  const users = await env.DB.prepare("SELECT id FROM users ORDER BY id").all();
+  for (const u of users.results || []) {
+    if (await backupUser(env, u.id)) result.users++; else result.failed++;
+  }
+  const entries = await env.DB.prepare("SELECT id FROM diary_entries ORDER BY id").all();
+  for (const e of entries.results || []) {
+    if (await backupDiary(env, e.id)) result.diaries++; else result.failed++;
+  }
+  return result;
+}
+
+async function handleAdminBackup(request, env, origin) {
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  const page = (body, status = 200) => html(layout({
+    title: `バックアップ状態｜${MEDIA_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/admin/backup`,
+    noindex: true, body, narrow: true,
+  }), status);
+  const login = await sessionLogin(request, env);
+  if (!isAdminLogin(env, login)) {
+    return page(`<p><a href="/">← トップへ</a></p><h1>バックアップ状態</h1>
+      <p>このページは管理者ログインが必要です。</p>
+      <p><a class="btn" href="/login">GitHubでログイン</a></p>`, 403);
+  }
+  if (!env || !env.DB) return page("<h1>バックアップ状態</h1><p>D1（DB）が未設定です。</p>", 503);
+  let syncResult = null;
+  if (request.method === "POST") {
+    syncResult = await syncAllBackup(env);
+  } else if (request.method !== "GET") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+  await ensureBackupLog(env);
+  const logs = await env.DB.prepare(
+    "SELECT * FROM backup_log ORDER BY id DESC LIMIT 100"
+  ).all();
+  const rows = logs.results || [];
+  const failures = rows.filter((r) => r.status === "failed");
+  const configured = backupConfigured(env);
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ バックアップ状態（管理者）</p>
+    <h1>バックアップ状態</h1>
+    <p class="muted">${esc(login)} でログイン中｜<a href="/logout">ログアウト</a></p>
+    <p>保管庫: <strong>${esc(backupRepo(env))}</strong>（GitHub非公開リポジトリ）</p>
+    ${configured
+      ? "<p>即時バックアップ: <strong>有効</strong>（会員登録・日記の作成/編集/削除・写真変更のたびに二重保存）</p>"
+      : "<p><strong>未設定:</strong> Worker secret <code>GITHUB_BACKUP_TOKEN</code> が未設定のため、バックアップはスキップされています（サイト本体は通常動作）。保管庫リポジトリを作成し、トークンを登録してください。</p>"}
+    ${syncResult ? `<p>全件同期の結果: 会員 ${syncResult.users}件・日記 ${syncResult.diaries}件・失敗 ${syncResult.failed}件</p>` : ""}
+    <form method="post" action="/admin/backup">
+      <button type="submit">全件同期（手動再送）</button>
+    </form>
+    <h2>失敗一覧（直近100件中 ${failures.length}件）</h2>
+    ${failures.length ? failures.map((r) => `
+    <div class="msg-card"><div class="msg-meta">#${r.id}｜${esc(r.created_at)}（UTC）｜${esc(r.kind)}｜${esc(r.path)}</div>
+    <div class="msg-body">${esc(r.detail)}</div></div>`).join("") : "<p>失敗はありません。</p>"}
+    <h2>直近の記録</h2>
+    ${rows.length ? rows.map((r) => `
+    <div class="msg-card"><div class="msg-meta">#${r.id}｜${esc(r.created_at)}（UTC）｜${esc(r.kind)}｜${esc(r.path)}｜${esc(r.status)}</div>
+    ${r.detail ? `<div class="msg-body">${esc(r.detail)}</div>` : ""}</div>`).join("") : "<p>まだ記録はありません。</p>"}`;
+  return page(body);
 }
 
 // ---- Severe-abuse check (owner decision 2026-12-28) -----------------------
@@ -5621,7 +5906,7 @@ function publicationState(p) {
 const MODERATION_HELD_MESSAGE =
   "酷い誹謗中傷とみられる表現が含まれていたため、公開保留（非公開）で保存しました。表現を見直して保存し直すと公開できます。";
 
-async function handleApi(request, env, url) {
+async function handleApi(request, env, url, ctx) {
   const actor = await currentActor(request, env);
   if (!actorCanWrite(env, actor)) {
     return json({ error: "unauthorized: 会員ログインが必要です (/member-login)" }, 403);
@@ -5651,7 +5936,9 @@ async function handleApi(request, env, url) {
       actor.member ? actor.member.id : null
     ).run();
     const id = inserted.meta.last_row_id;
-    if (p.photos) await savePhotos(env, id, p.photos, p.ogImage);
+    let removedPhotoIds = [];
+    if (p.photos) removedPhotoIds = (await savePhotos(env, id, p.photos, p.ogImage)).removedPhotoIds;
+    scheduleBackup(ctx, backupDiary(env, id, { deletedPhotoIds: removedPhotoIds }));
     return json({
       id, isPublic: !!pub.isPublic, moderationHeld: pub.moderationHeld,
       ...(pub.moderationHeld ? { message: MODERATION_HELD_MESSAGE } : {}),
@@ -5692,7 +5979,9 @@ async function handleApi(request, env, url) {
       JSON.stringify(p.scores || {}), pub.isPublic, p.isFavorite ? 1 : 0, id
     ).run();
     if (!updated.meta.changes) return json({ error: "not found" }, 404);
-    if (p.photos) await savePhotos(env, id, p.photos, p.ogImage);
+    let removedPhotoIds = [];
+    if (p.photos) removedPhotoIds = (await savePhotos(env, id, p.photos, p.ogImage)).removedPhotoIds;
+    scheduleBackup(ctx, backupDiary(env, id, { deletedPhotoIds: removedPhotoIds }));
     return json({
       id, isPublic: !!pub.isPublic, moderationHeld: pub.moderationHeld,
       ...(pub.moderationHeld ? { message: MODERATION_HELD_MESSAGE } : {}),
@@ -5716,6 +6005,8 @@ async function handleApi(request, env, url) {
     await env.DB.prepare("DELETE FROM photos WHERE entry_id = ?").bind(id).run();
     const deleted = await env.DB.prepare("DELETE FROM diary_entries WHERE id = ?").bind(id).run();
     if (!deleted.meta.changes) return json({ error: "not found" }, 404);
+    scheduleBackup(ctx, backupDiaryDeleted(env, existingEntry,
+      (photos.results || []).map((r) => r.id)));
     return json({ id, deleted: true });
   }
 
@@ -6136,7 +6427,7 @@ function renderPrivacy(origin) {
 
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     GA_MEASUREMENT_ID = (env && env.GA_MEASUREMENT_ID) || "";
     const url = new URL(request.url);
     const origin = url.origin;
@@ -6227,7 +6518,7 @@ export default {
       });
     }
 
-    if (url.pathname.startsWith("/api/")) return handleApi(request, env, url);
+    if (url.pathname.startsWith("/api/")) return handleApi(request, env, url, ctx);
 
     if (url.pathname === "/") {
       const entries = await listEntries(env);
@@ -6244,9 +6535,11 @@ export default {
 
     if (url.pathname === "/admin/messages") return handleAdminMessages(request, env, origin);
 
+    if (url.pathname === "/admin/backup") return handleAdminBackup(request, env, origin);
+
     if (url.pathname === "/login") return handleLogin(request, env, origin, url);
 
-    if (url.pathname === "/register") return handleRegister(request, env, origin, url);
+    if (url.pathname === "/register") return handleRegister(request, env, origin, url, ctx);
 
     if (url.pathname === "/member-login") return handleMemberLogin(request, env, origin, url);
 
