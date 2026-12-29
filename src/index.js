@@ -3992,6 +3992,7 @@ function rowToEntry(row, photoIds = []) {
     isPublic: !!row.is_public,
     isFavorite: !!row.is_favorite,
     topPhotoId: row.top_photo_id ?? null,
+    userId: row.user_id ?? null,
     photoIds,
     updatedAt: row.updated_at,
   };
@@ -4029,6 +4030,7 @@ async function getEntry(env, id) {
 // also the HMAC key for cookies), ADMIN_GITHUB_LOGIN (default kyou-no-ippai).
 // OAuth App callback URL: https://ramen.kyou-no-ippai.workers.dev/auth/callback
 const SESSION_COOKIE = "ramen_session";
+const MEMBER_COOKIE = "ramen_member";
 const STATE_COOKIE = "ramen_oauth_state";
 const SESSION_MAX_AGE = 30 * 24 * 60 * 60; // 30 days
 
@@ -4069,7 +4071,7 @@ const b64urlDecode = (s) => {
 
 async function hmacSign(env, data) {
   const key = await crypto.subtle.importKey(
-    "raw", new TextEncoder().encode(env.GITHUB_CLIENT_SECRET),
+    "raw", new TextEncoder().encode(env.SESSION_SECRET || env.GITHUB_CLIENT_SECRET),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
   );
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
@@ -4120,6 +4122,106 @@ async function sessionLogin(request, env) {
 async function isAuthorized(request, env) {
   if (env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1") return true;
   return isAdminLogin(env, await sessionLogin(request, env));
+}
+
+// ---- Member accounts: email + password (owner decision 2026-12-29) -------
+// Passwords are stored only as PBKDF2-SHA256 hashes in D1 `users`.
+// The table and diary_entries.user_id are created lazily (same pattern as
+// contact_messages), so no manual migration is needed before deploy.
+const PBKDF2_ITERATIONS = 100000;
+const PASSWORD_MIN_LENGTH = 8;
+let userSchemaReady = false;
+async function ensureUserSchema(env) {
+  if (userSchemaReady || !env || !env.DB) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS users (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       email TEXT NOT NULL UNIQUE,
+       nickname TEXT NOT NULL,
+       password_hash TEXT NOT NULL,
+       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`
+  ).run();
+  const cols = await env.DB.prepare("PRAGMA table_info(diary_entries)").all();
+  const names = (cols.results || []).map((r) => r.name);
+  if (names.length && !names.includes("user_id")) {
+    await env.DB.prepare("ALTER TABLE diary_entries ADD COLUMN user_id INTEGER").run();
+  }
+  userSchemaReady = true;
+}
+
+async function pbkdf2Hash(password, saltBytes, iterations) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations }, key, 256
+  );
+  return new Uint8Array(bits);
+}
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await pbkdf2Hash(password, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64urlEncode(salt)}$${b64urlEncode(hash)}`;
+}
+async function verifyPassword(password, stored) {
+  const parts = String(stored || "").split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+  const iterations = Number(parts[1]);
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 1000000) return false;
+  let salt, expected;
+  try { salt = b64urlDecode(parts[2]); expected = b64urlDecode(parts[3]); }
+  catch { return false; }
+  const actual = await pbkdf2Hash(password, salt, iterations);
+  return timingSafeEqual(b64urlEncode(actual), b64urlEncode(expected));
+}
+
+async function makeMemberCookie(env, user) {
+  const payload = b64urlEncode(new TextEncoder().encode(JSON.stringify({
+    uid: user.id, nickname: user.nickname,
+    exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
+  })));
+  const value = `${payload}.${await hmacSign(env, payload)}`;
+  return `${MEMBER_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE}`;
+}
+
+// Returns { id, nickname } for a logged-in member, or null. The user row
+// is re-checked in D1 so deleted accounts lose access immediately.
+async function memberUser(request, env) {
+  if (!env || !(env.SESSION_SECRET || env.GITHUB_CLIENT_SECRET)) return null;
+  const value = parseCookies(request)[MEMBER_COOKIE];
+  if (!value) return null;
+  const [payload, sig] = value.split(".");
+  if (!payload || !sig) return null;
+  if (!timingSafeEqual(sig, await hmacSign(env, payload))) return null;
+  let data;
+  try { data = JSON.parse(new TextDecoder().decode(b64urlDecode(payload))); }
+  catch { return null; }
+  if (!data.uid || data.exp < Math.floor(Date.now() / 1000)) return null;
+  if (env.DB) {
+    await ensureUserSchema(env);
+    const row = await env.DB.prepare("SELECT id, nickname FROM users WHERE id = ?")
+      .bind(data.uid).first();
+    if (!row) return null;
+    return { id: row.id, nickname: row.nickname };
+  }
+  return { id: data.uid, nickname: data.nickname || "" };
+}
+
+// Who is acting: admin (GitHub OAuth) and/or member (email+password).
+async function currentActor(request, env) {
+  const login = await sessionLogin(request, env);
+  const member = await memberUser(request, env);
+  return {
+    login,
+    member,
+    isAdmin: isAdminLogin(env, login),
+    displayName: member ? member.nickname : (login || ""),
+  };
+}
+function actorCanWrite(env, actor) {
+  return actor.isAdmin || !!actor.member ||
+    !!(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1");
 }
 
 async function handleLogin(request, env, origin, url) {
@@ -4215,6 +4317,7 @@ async function handleAuthCallback(request, env, origin, url) {
 }
 
 function renderLoginGuide(origin, next = "") {
+  const q = next ? `?next=${encodeURIComponent(next)}` : "";
   return layout({
     title: `ログイン｜${DIARY_NAME}`,
     description: SITE_DESC,
@@ -4223,10 +4326,164 @@ function renderLoginGuide(origin, next = "") {
     noindex: true,
     body: `<p><a href="/">← 日記一覧へ</a></p>
       <h1>${DIARY_NAME}</h1>
-      <p><strong>日記を書くにはログインが必要です</strong></p>
-      <p>入力フォームは管理者専用です。GitHubアカウントでログインしてください。</p>
-      <p><a href="/login${next ? `?next=${encodeURIComponent(next)}` : ""}"><button type="button">GitHubでログイン</button></a></p>`,
+      <p><strong>日記を書くには会員登録（無料）が必要です</strong></p>
+      <p>メールアドレスとパスワードで登録すると、自分の日記を書いて公開できます。</p>
+      <p class="row"><a class="btn" href="/register${q}">会員登録する</a>
+      <a class="btn sub" href="/member-login${q}">会員ログイン</a></p>
+      <p class="muted">管理者の方は <a href="/login${q}">GitHubでログイン</a> してください。</p>`,
   });
+}
+
+function renderRegister(origin, { error = "", values = {}, next = "" } = {}) {
+  const q = next ? `?next=${encodeURIComponent(next)}` : "";
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ 会員登録</p>
+    <h1>会員登録（無料）</h1>
+    <p class="lead"><strong>登録すると、あなたの推し麺日記を書いて公開できます。</strong></p>
+    ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
+    <form method="post" action="/register${q}">
+      <label>ニックネーム（必須・日記に表示される名前）<input name="nickname" value="${esc(values.nickname || "")}" maxlength="30" required autocomplete="nickname"></label>
+      <label>メールアドレス（必須・ログインに使います）<input name="email" type="email" value="${esc(values.email || "")}" maxlength="200" required autocomplete="email"></label>
+      <label>パスワード（必須・${PASSWORD_MIN_LENGTH}文字以上）<input name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
+      <label>パスワード（確認・もう一度）<input name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
+      <div class="hp-field" aria-hidden="true"><label>ウェブサイト<input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <p class="muted">パスワードはそのまま保存せず、変換（ハッシュ化）して保存します。公開設定した日記は誰でも見られる公開情報になります。詳しくは<a href="/privacy">プライバシーポリシー</a>と<a href="/terms">免責事項</a>をご覧ください。</p>
+      <p><button type="submit">登録して日記を書く</button></p>
+    </form>
+    <p>すでに会員の方は <a href="/member-login${q}">会員ログイン</a> へ。管理者の方は <a href="/login${q}">GitHubでログイン</a> してください。</p>`;
+  return layout({
+    title: `会員登録｜${DIARY_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/register`,
+    noindex: true, body, narrow: true,
+  });
+}
+
+function renderMemberLogin(origin, { error = "", values = {}, next = "" } = {}) {
+  const q = next ? `?next=${encodeURIComponent(next)}` : "";
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ 会員ログイン</p>
+    <h1>会員ログイン</h1>
+    ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
+    <form method="post" action="/member-login${q}">
+      <label>メールアドレス<input name="email" type="email" value="${esc(values.email || "")}" maxlength="200" required autocomplete="email"></label>
+      <label>パスワード<input name="password" type="password" required autocomplete="current-password"></label>
+      <p><button type="submit">ログインして日記を書く</button></p>
+    </form>
+    <p>まだ会員の方は <a href="/register${q}">会員登録（無料）</a> へ。管理者の方は <a href="/login${q}">GitHubでログイン</a> してください。</p>
+    <p class="muted">パスワードを忘れた場合は、<a href="/contact">お問い合わせ</a>からご連絡ください。</p>`;
+  return layout({
+    title: `会員ログイン｜${DIARY_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/member-login`,
+    noindex: true, body, narrow: true,
+  });
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function handleRegister(request, env, origin, url) {
+  const next = safeReturnPath(url.searchParams.get("next")) || "/write";
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  if (request.method === "GET") return html(renderRegister(origin, { next }));
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  const form = await request.formData().catch(() => null);
+  const values = {
+    nickname: String((form && form.get("nickname")) || "").trim().slice(0, 30),
+    email: String((form && form.get("email")) || "").trim().toLowerCase().slice(0, 200),
+  };
+  const password = String((form && form.get("password")) || "");
+  const confirm = String((form && form.get("passwordConfirm")) || "");
+  const fail = (error, status = 400) =>
+    html(renderRegister(origin, { error, values, next }), status);
+  if (form && String(form.get("website") || "").trim()) return fail("登録できませんでした。");
+  if (!values.nickname) return fail("ニックネームを入力してください。");
+  if (!EMAIL_RE.test(values.email)) return fail("メールアドレスの形式をご確認ください。");
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    return fail(`パスワードは${PASSWORD_MIN_LENGTH}文字以上にしてください。`);
+  }
+  if (password !== confirm) return fail("パスワード（確認）が一致しません。");
+  if (!env || !env.DB || !(env.SESSION_SECRET || env.GITHUB_CLIENT_SECRET)) {
+    return fail("現在会員登録を受け付けられません。時間をおいて再度お試しください。", 503);
+  }
+  await ensureUserSchema(env);
+  const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ?")
+    .bind(values.email).first();
+  if (existing) {
+    return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
+  }
+  let inserted;
+  try {
+    inserted = await env.DB.prepare(
+      "INSERT INTO users (email, nickname, password_hash) VALUES (?, ?, ?)"
+    ).bind(values.email, values.nickname, await hashPassword(password)).run();
+  } catch {
+    return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
+  }
+  const headers = new Headers({ location: next });
+  headers.append("set-cookie", await makeMemberCookie(env, {
+    id: inserted.meta.last_row_id, nickname: values.nickname,
+  }));
+  return new Response(null, { status: 302, headers });
+}
+
+async function handleMemberLogin(request, env, origin, url) {
+  const next = safeReturnPath(url.searchParams.get("next")) || "/write";
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  if (request.method === "GET") return html(renderMemberLogin(origin, { next }));
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  const form = await request.formData().catch(() => null);
+  const email = String((form && form.get("email")) || "").trim().toLowerCase().slice(0, 200);
+  const password = String((form && form.get("password")) || "");
+  const fail = (error, status = 401) =>
+    html(renderMemberLogin(origin, { error, values: { email }, next }), status);
+  if (!env || !env.DB || !(env.SESSION_SECRET || env.GITHUB_CLIENT_SECRET)) {
+    return fail("現在ログインできません。時間をおいて再度お試しください。", 503);
+  }
+  await ensureUserSchema(env);
+  const user = await env.DB.prepare(
+    "SELECT id, nickname, password_hash FROM users WHERE email = ?"
+  ).bind(email).first();
+  if (!user || !(await verifyPassword(password, user.password_hash))) {
+    return fail("メールアドレスまたはパスワードが違います。");
+  }
+  const headers = new Headers({ location: next });
+  headers.append("set-cookie", await makeMemberCookie(env, user));
+  return new Response(null, { status: 302, headers });
+}
+
+async function handleMyPage(request, env, origin) {
+  const html = (body, status = 200) => new Response(body, {
+    status, headers: { "content-type": "text/html; charset=utf-8" },
+  });
+  const actor = await currentActor(request, env);
+  if (!actor.member && !actor.isAdmin) {
+    return html(renderLoginGuide(origin, "/mypage"), 403);
+  }
+  const entries = await listEntries(env);
+  const mine = actor.member
+    ? entries.filter((e) => e.userId === actor.member.id)
+    : entries;
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ マイページ</p>
+    <h1>${esc(actor.displayName)}さんの日記</h1>
+    <p class="row"><a class="btn" href="/write">＋ 今日の一杯を書く</a>
+    <a class="btn sub" href="/logout">ログアウト</a></p>
+    ${mine.length ? mine.map((e) => `
+    <div class="msg-card">
+      <div><strong>${esc(e.shopName)}</strong>｜${esc(e.area)}｜訪問日 ${esc(e.visitedOn)}｜${e.isPublic ? "公開中" : "非公開"}</div>
+      <div>${esc(e.hitokoto)}</div>
+      <div class="row">${e.isPublic ? `<a href="/diary/${e.id}">日記を見る</a>` : ""}<a href="/write?id=${e.id}">編集</a></div>
+    </div>`).join("") : "<p>まだ日記がありません。最初の一杯を書いてみましょう。</p>"}`;
+  return html(layout({
+    title: `マイページ｜${DIARY_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/mypage`,
+    noindex: true, body, narrow: true,
+  }));
 }
 
 function layout({ title, description, ogImage, ogUrl, body, noindex = false, narrow = false, canonical = "", ogType = "article", jsonLd = null }) {
@@ -4566,6 +4823,9 @@ function renderRobots(origin) {
     "Disallow: /admin/",
     "Disallow: /write",
     "Disallow: /login",
+    "Disallow: /register",
+    "Disallow: /member-login",
+    "Disallow: /mypage",
     "Disallow: /api/",
     "",
     `Sitemap: ${origin}/sitemap.xml`,
@@ -4607,6 +4867,8 @@ function siteHeader() {
     <nav>
       <a href="/#areas">エリアで探す</a>
       <a href="/diary-about">日記を書く（${DIARY_NAME}）</a>
+      <a href="/register">会員登録</a>
+      <a href="/member-login">ログイン</a>
       <a class="contact-link" href="/contact">お問い合わせ</a>
     </nav>
   </header>`;
@@ -4667,18 +4929,17 @@ function renderDiaryAbout(origin) {
     </section>
     <section>
       <h2>はじめ方</h2>
-      <p>現在は見本日記を公開中です。一般の方が日記を書けるメンバー登録とユーザー用画面は準備中です。公開日記を見て、「こんな記録なら残したい」と思える形を育てています。</p>
+      <p>会員登録（無料）すると、すぐに自分の日記を書いて公開できます。公開設定した日記は、このメディアのエリア別一覧にそのまま載ります。</p>
       <ol>
         <li>この説明を読む</li>
+        <li>会員登録する（メールアドレスとパスワード）</li>
         <li>日記を書いてみる</li>
-        <li>メンバー登録する（準備中）</li>
-        <li>ユーザー用画面で自分の日記を育てる（準備中）</li>
+        <li>マイページで自分の日記を育てる</li>
       </ol>
       <p class="row">
-        <a class="btn" href="/login">日記を書いてみる</a>
-        <button type="button" class="sub" disabled>メンバー登録は準備中</button>
+        <a class="btn" href="/register">会員登録して日記を書く</a>
+        <a class="btn sub" href="/member-login">会員ログイン</a>
       </p>
-      <p class="muted">現在、日記を書けるのは管理者ログインのみです。</p>
     </section>`;
   return layout({
     title: `${DIARY_NAME}とは｜${MEDIA_NAME}`,
@@ -4825,11 +5086,13 @@ function renderTop(origin, entries, params) {
 }
 
 // Edit affordances are shown only to someone allowed to edit this entry.
-// Currently the only writer is the admin; when general-user diaries arrive,
-// this becomes an author check (entry author === logged-in user) so other
-// people's diaries never show an edit button.
-function canEditEntry(env, login, entry) {
-  return isAdminLogin(env, login);
+// Admin edits everything; a member edits only their own entries
+// (user_id match). Seed entries without user_id stay admin-only.
+function canEditEntry(env, actor, entry) {
+  if (typeof actor === "string" || actor == null) return isAdminLogin(env, actor);
+  if (actor.isAdmin) return true;
+  return !!(actor.member && entry && entry.userId != null &&
+    Number(entry.userId) === Number(actor.member.id));
 }
 
 // Diary entries whose photos are illustrative images rather than real photos
@@ -4894,13 +5157,14 @@ function scoreSelect(name, label) {
   return `<label>${label}<select id="score-${name}">${opts}</select></label>`;
 }
 
-function renderWrite(origin, login) {
+function renderWrite(origin, actor) {
+  const login = actor && actor.displayName;
   const body = `
     <p><a href="/">← 日記一覧へ</a>${login ? `｜${esc(login)} でログイン中｜<a href="/logout">ログアウト</a>` : ""}</p>
     <h1>${DIARY_NAME}</h1>
     <p><strong>＋ 今日の一杯を書く</strong></p>
     <div id="msg" class="card" style="display:none"></div>
-    <label>ニックネーム<input id="nickname" value="リュウ"></label>
+    <label>ニックネーム<input id="nickname" value="${esc(actor && actor.member ? actor.member.nickname : "リュウ")}"></label>
     <label>店名<input id="shopName" placeholder="例：一味ラーメン 久留米合川店"></label>
     <p><button type="button" class="sub" id="searchBtn">店名から住所を探す</button></p>
     <div id="candidates"></div>
@@ -5071,7 +5335,7 @@ function renderWrite(origin, login) {
         }
       }
       return {
-        nickname: $("nickname").value.trim() || "リュウ",
+        nickname: $("nickname").value.trim(),
         shopName: $("shopName").value.trim(),
         area: $("area").value.trim(),
         address: $("address").value.trim(),
@@ -5112,7 +5376,7 @@ function renderWrite(origin, login) {
       $("deleteBtn").style.display = "";
       fetch("/api/entries/"+editId).then(function(r){ return r.json(); }).then(function(e){
         if(e.error){ showMsg("読み込めませんでした：" + e.error); return; }
-        $("nickname").value = e.nickname||"リュウ";
+        $("nickname").value = e.nickname||"";
         $("shopName").value = e.shopName||"";
         $("area").value = e.area||"";
         $("address").value = e.address||"";
@@ -5203,7 +5467,7 @@ const CACHE_NAME = "ramen-map-v1";
 const SHELL = ["/", "/diary-about", "/icon.svg", "/icon-192.png",
   "/icon-512.png", "/hero.jpg", "/manifest.webmanifest", "/og/default.svg"];
 const NEVER_CACHE = ["/api/", "/admin/", "/write", "/login", "/logout",
-  "/auth/", "/contact", "/sw.js"];
+  "/auth/", "/contact", "/register", "/member-login", "/mypage", "/sw.js"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
@@ -5358,29 +5622,33 @@ const MODERATION_HELD_MESSAGE =
   "酷い誹謗中傷とみられる表現が含まれていたため、公開保留（非公開）で保存しました。表現を見直して保存し直すと公開できます。";
 
 async function handleApi(request, env, url) {
-  if (!(await isAuthorized(request, env))) {
-    return json({ error: "unauthorized: admin login required (/login)" }, 403);
+  const actor = await currentActor(request, env);
+  if (!actorCanWrite(env, actor)) {
+    return json({ error: "unauthorized: 会員ログインが必要です (/member-login)" }, 403);
   }
   if (!env || !env.DB) {
     return json({ error: "D1 binding DB is not configured yet" }, 503);
   }
+  await ensureUserSchema(env);
   const idMatch = url.pathname.match(/^\/api\/entries\/(\d+)$/);
 
   if (request.method === "POST" && url.pathname === "/api/entries") {
     const p = await request.json().catch(() => null);
     const err = validatePayload(p);
     if (err) return json({ error: err }, 400);
+    if (actor.member && !actor.isAdmin) p.nickname = actor.member.nickname;
     const pub = publicationState(p);
     const inserted = await env.DB.prepare(
       `INSERT INTO diary_entries
        (nickname, shop_name, area, address, visited_on, ordered_items, hitokoto, body, ryugi,
-        tags_json, conditions_json, scores_json, is_public, is_favorite)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        tags_json, conditions_json, scores_json, is_public, is_favorite, user_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       p.nickname || "リュウ", p.shopName, p.area || "", p.address || "", p.visitedOn || "",
       p.orderedItems || "", p.hitokoto || "", p.body || "", p.ryugi || "",
       JSON.stringify(p.tags || []), JSON.stringify(p.conditions || []),
-      JSON.stringify(p.scores || {}), pub.isPublic, p.isFavorite ? 1 : 0
+      JSON.stringify(p.scores || {}), pub.isPublic, p.isFavorite ? 1 : 0,
+      actor.member ? actor.member.id : null
     ).run();
     const id = inserted.meta.last_row_id;
     if (p.photos) await savePhotos(env, id, p.photos, p.ogImage);
@@ -5393,14 +5661,25 @@ async function handleApi(request, env, url) {
   if (idMatch && request.method === "GET") {
     const entry = await getEntry(env, Number(idMatch[1]));
     if (!entry) return json({ error: "not found" }, 404);
+    if (!canEditEntry(env, actor, entry) &&
+        !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+      return json({ error: "forbidden: 自分の日記だけ編集できます" }, 403);
+    }
     return json(entry);
   }
 
   if (idMatch && request.method === "PUT") {
     const id = Number(idMatch[1]);
+    const existingEntry = await getEntry(env, id);
+    if (!existingEntry) return json({ error: "not found" }, 404);
+    if (!canEditEntry(env, actor, existingEntry) &&
+        !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+      return json({ error: "forbidden: 自分の日記だけ編集できます" }, 403);
+    }
     const p = await request.json().catch(() => null);
     const err = validatePayload(p);
     if (err) return json({ error: err }, 400);
+    if (actor.member && !actor.isAdmin) p.nickname = actor.member.nickname;
     const pub = publicationState(p);
     const updated = await env.DB.prepare(
       `UPDATE diary_entries SET nickname=?, shop_name=?, area=?, address=?, visited_on=?,
@@ -5422,6 +5701,12 @@ async function handleApi(request, env, url) {
 
   if (idMatch && request.method === "DELETE") {
     const id = Number(idMatch[1]);
+    const existingEntry = await getEntry(env, id);
+    if (!existingEntry) return json({ error: "not found" }, 404);
+    if (!canEditEntry(env, actor, existingEntry) &&
+        !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+      return json({ error: "forbidden: 自分の日記だけ削除できます" }, 403);
+    }
     const photos = await env.DB.prepare("SELECT id FROM photos WHERE entry_id = ?")
       .bind(id).all();
     if (env.PHOTOS) {
@@ -5815,6 +6100,12 @@ function renderPrivacy(origin) {
     <p>${MEDIA_NAME}（以下「当サイト」）における情報の取り扱いは、以下のとおりです。</p>
     <h2>公開された内容について</h2>
     <p>公開設定で投稿された日記（ニックネーム、店名、写真、感想など）は、公開情報として扱います。公開された内容は本ポリシーの対象外であり、誰でも閲覧・共有できます。公開したくない内容は、非公開設定で保存してください。</p>
+    <h2>会員登録で取得する情報</h2>
+    <ul>
+      <li>取得する情報：メールアドレス、ニックネーム、パスワード（そのまま保存せず、変換して保存します）。</li>
+      <li>利用目的：ログインの確認、日記の表示（ニックネーム）、本人確認と不正利用の防止のため。</li>
+      <li>メールアドレスを公開することはありません。取得した情報を第三者へ販売することはありません。</li>
+    </ul>
     <h2>お問い合わせで取得する情報</h2>
     <ul>
       <li>取得する情報：お名前（任意）、メールアドレス（任意）、種別、本文。</li>
@@ -5824,7 +6115,7 @@ function renderPrivacy(origin) {
     <h2>アクセス解析とCookieについて</h2>
     <ul>
       <li>当サイトは、利用状況の把握のため Google Analytics を使用しています。Google Analytics はCookieを用いて、個人を特定しない形でアクセス情報を収集します。</li>
-      <li>管理者ログインの維持のため、セッションCookieを使用します。</li>
+      <li>管理者・会員ログインの維持のため、セッションCookieを使用します。</li>
       <li>Cookieはブラウザの設定で無効化できます。その場合、一部機能が使えなくなることがあります。</li>
     </ul>
     <h2>削除・訂正のご依頼</h2>
@@ -5955,16 +6246,21 @@ export default {
 
     if (url.pathname === "/login") return handleLogin(request, env, origin, url);
 
+    if (url.pathname === "/register") return handleRegister(request, env, origin, url);
+
+    if (url.pathname === "/member-login") return handleMemberLogin(request, env, origin, url);
+
+    if (url.pathname === "/mypage") return handleMyPage(request, env, origin);
+
     if (url.pathname === "/auth/callback") return handleAuthCallback(request, env, origin, url);
 
     if (url.pathname === "/logout") {
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: "/",
-          "set-cookie": `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`,
-        },
-      });
+      const headers = new Headers({ location: "/" });
+      headers.append("set-cookie",
+        `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+      headers.append("set-cookie",
+        `${MEMBER_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
+      return new Response(null, { status: 302, headers });
     }
 
     if (url.pathname === "/admin/import-seed2") {
@@ -5973,20 +6269,37 @@ export default {
     }
 
     if (url.pathname === "/write") {
-      const login = await sessionLogin(request, env);
-      if (!isAdminLogin(env, login) &&
-          !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+      const actor = await currentActor(request, env);
+      if (!actorCanWrite(env, actor)) {
         return html(renderLoginGuide(origin, url.pathname + url.search));
       }
-      return html(renderWrite(origin, login));
+      const editId = Number(url.searchParams.get("id"));
+      if (editId) {
+        const entry = await getEntry(env, editId);
+        if (!entry) return notFound();
+        if (!canEditEntry(env, actor, entry) &&
+            !(env && String(env.ALLOW_UNAUTHENTICATED_WRITE) === "1")) {
+          return html(layout({
+            title: `編集できません｜${DIARY_NAME}`, description: SITE_DESC,
+            ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/write`,
+            noindex: true,
+            body: `<p><a href="/">← 日記一覧へ</a></p><h1>編集できません</h1>
+              <p>編集できるのは自分の日記だけです。</p>
+              <p class="row"><a class="btn" href="/mypage">マイページへ</a>
+              <a class="btn sub" href="/write">新しい日記を書く</a></p>`,
+            narrow: true,
+          }), 403);
+        }
+      }
+      return html(renderWrite(origin, actor));
     }
 
     const diaryMatch = url.pathname.match(/^\/diary\/(\d+)$/);
     if (diaryMatch) {
       const entry = await getEntry(env, Number(diaryMatch[1]));
       if (!entry || !entry.isPublic) return notFound();
-      const login = await sessionLogin(request, env);
-      return html(renderDiary(origin, entry, canEditEntry(env, login, entry)));
+      const actor = await currentActor(request, env);
+      return html(renderDiary(origin, entry, canEditEntry(env, actor, entry)));
     }
 
     return notFound();
