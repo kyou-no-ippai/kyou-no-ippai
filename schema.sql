@@ -47,9 +47,15 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT NOT NULL UNIQUE,
   nickname TEXT NOT NULL,
+  -- Normalised nickname (NFKC, whitespace removed, lower-cased) used for
+  -- reserved-name and duplicate checks; added lazily by the Worker to
+  -- pre-existing tables, backfilled, then guarded by the unique index.
+  nickname_normalized TEXT,
   password_hash TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_nickname_normalized
+  ON users (nickname_normalized);
 
 -- Instant-backup log (GitHub private repo mirror). Created lazily by Worker.
 CREATE TABLE IF NOT EXISTS backup_log (
