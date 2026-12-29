@@ -4130,6 +4130,25 @@ async function isAuthorized(request, env) {
 // contact_messages), so no manual migration is needed before deploy.
 const PBKDF2_ITERATIONS = 100000;
 const PASSWORD_MIN_LENGTH = 8;
+
+// Anti-impersonation: nicknames are compared after normalisation so that
+// look-alikes differing only in case, surrounding/internal whitespace, or
+// full-width/half-width forms cannot slip through. NFKC folds full-width
+// Latin/kana and half-width kana; katakana is folded to hiragana (so
+// メンタロウ, ﾒﾝﾀﾛｳ and めんたろう are the same name); whitespace and
+// zero-width characters are removed; Latin letters are lower-cased.
+function normalizeNickname(name) {
+  return String(name || "")
+    .normalize("NFKC")
+    .replace(/[\u30A1-\u30F6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .replace(/[\s\u200B-\u200D\uFEFF]/g, "")
+    .toLowerCase();
+}
+const RESERVED_NICKNAMES = new Set([
+  "リュウ", "ラーメン地図", "ラーメン偏愛ログ", "管理者", "公式", "運営",
+  "admin", "official",
+].map(normalizeNickname));
+
 let userSchemaReady = false;
 async function ensureUserSchema(env) {
   if (userSchemaReady || !env || !env.DB) return;
@@ -4138,10 +4157,33 @@ async function ensureUserSchema(env) {
        id INTEGER PRIMARY KEY AUTOINCREMENT,
        email TEXT NOT NULL UNIQUE,
        nickname TEXT NOT NULL,
+       nickname_normalized TEXT,
        password_hash TEXT NOT NULL,
        created_at TEXT NOT NULL DEFAULT (datetime('now'))
      )`
   ).run();
+  const userCols = await env.DB.prepare("PRAGMA table_info(users)").all();
+  const userColNames = (userCols.results || []).map((r) => r.name);
+  if (userColNames.length && !userColNames.includes("nickname_normalized")) {
+    await env.DB.prepare("ALTER TABLE users ADD COLUMN nickname_normalized TEXT").run();
+  }
+  // Backfill the normalised form for rows registered before this column
+  // existed, then guard uniqueness at the DB level as well as in the
+  // registration handler (two simultaneous registrations of the same
+  // nickname must not both succeed). If pre-existing duplicates make the
+  // unique index impossible, keep going: the handler check still applies.
+  const unfilled = await env.DB.prepare(
+    "SELECT id, nickname FROM users WHERE nickname_normalized IS NULL OR nickname_normalized = ''"
+  ).all();
+  for (const row of unfilled.results || []) {
+    await env.DB.prepare("UPDATE users SET nickname_normalized = ? WHERE id = ?")
+      .bind(normalizeNickname(row.nickname), row.id).run();
+  }
+  try {
+    await env.DB.prepare(
+      "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_nickname_normalized ON users (nickname_normalized)"
+    ).run();
+  } catch { /* pre-existing duplicate nicknames: handler check still applies */ }
   const cols = await env.DB.prepare("PRAGMA table_info(diary_entries)").all();
   const names = (cols.results || []).map((r) => r.name);
   if (names.length && !names.includes("user_id")) {
@@ -4344,6 +4386,7 @@ function renderRegister(origin, { error = "", values = {}, next = "" } = {}) {
     ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
     <form method="post" action="/register${q}">
       <label>ニックネーム（必須・日記に表示される名前）<input name="nickname" value="${esc(values.nickname || "")}" maxlength="30" required autocomplete="nickname"></label>
+      <p class="muted">他の会員と同じニックネームや、運営・公式を名乗る名前は使えません。</p>
       <label>メールアドレス（必須・ログインに使います）<input name="email" type="email" value="${esc(values.email || "")}" maxlength="200" required autocomplete="email"></label>
       <label>パスワード（必須・${PASSWORD_MIN_LENGTH}文字以上）<input name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
       <label>パスワード（確認・もう一度）<input name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
@@ -4399,6 +4442,11 @@ async function handleRegister(request, env, origin, url, ctx) {
     html(renderRegister(origin, { error, values, next }), status);
   if (form && String(form.get("website") || "").trim()) return fail("登録できませんでした。");
   if (!values.nickname) return fail("ニックネームを入力してください。");
+  const nicknameNormalized = normalizeNickname(values.nickname);
+  if (!nicknameNormalized) return fail("ニックネームを入力してください。");
+  if (RESERVED_NICKNAMES.has(nicknameNormalized)) {
+    return fail("このニックネームは使用できません。運営や公式を名乗る名前は使えないため、別のニックネームをお試しください。");
+  }
   if (!EMAIL_RE.test(values.email)) return fail("メールアドレスの形式をご確認ください。");
   if (password.length < PASSWORD_MIN_LENGTH) {
     return fail(`パスワードは${PASSWORD_MIN_LENGTH}文字以上にしてください。`);
@@ -4413,12 +4461,24 @@ async function handleRegister(request, env, origin, url, ctx) {
   if (existing) {
     return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
   }
+  const nicknameTaken = async () => {
+    const rows = await env.DB.prepare("SELECT nickname, nickname_normalized FROM users").all();
+    return (rows.results || []).some((row) =>
+      (row.nickname_normalized || normalizeNickname(row.nickname)) === nicknameNormalized);
+  };
+  if (await nicknameTaken()) {
+    return fail("このニックネームはすでに使われています。別のニックネームをお試しください。", 409);
+  }
   let inserted;
   try {
     inserted = await env.DB.prepare(
-      "INSERT INTO users (email, nickname, password_hash) VALUES (?, ?, ?)"
-    ).bind(values.email, values.nickname, await hashPassword(password)).run();
+      "INSERT INTO users (email, nickname, nickname_normalized, password_hash) VALUES (?, ?, ?, ?)"
+    ).bind(values.email, values.nickname, nicknameNormalized, await hashPassword(password)).run();
   } catch {
+    // Unique-index race: report whichever of email / nickname now conflicts.
+    if (await nicknameTaken()) {
+      return fail("このニックネームはすでに使われています。別のニックネームをお試しください。", 409);
+    }
     return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
   }
   scheduleBackup(ctx, backupUser(env, inserted.meta.last_row_id));
