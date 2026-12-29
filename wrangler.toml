@@ -35,6 +35,10 @@ ADMIN_GITHUB_LOGIN = "kyou-no-ippai,Takkey55"
 # Google Analytics 4 measurement ID (public, safe to commit).
 # Uncomment and set once the GA4 property exists; until then no tag is emitted.
 GA_MEASUREMENT_ID = "G-4Y0CF6K7DB"
+# Instant backup vault: private GitHub repo mirrored on every member
+# registration / diary create-edit-delete. Token is a Worker secret named
+# GITHUB_BACKUP_TOKEN (never commit it). Unset token = backup skipped.
+BACKUP_REPO = "kyou-no-ippai/ramen-backup"
 # Local testing only: uncomment to allow writes without login.
 # Never enable in production.
 # ALLOW_UNAUTHENTICATED_WRITE = "1"
