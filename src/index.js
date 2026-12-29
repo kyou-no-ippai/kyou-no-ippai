@@ -4724,7 +4724,7 @@ function renderTop(origin, entries, params) {
   // representative diaries side by side; the rest expand via "さらに見る".
   // Prefectures with no diaries show a Coming Soon block, but only when
   // no search/filter is active (filtering shows every match).
-  const PREFECTURE_ORDER = ["福岡県", "熊本県", "大分県", "長崎県", "佐賀県", "鹿児島県"];
+  const PREFECTURE_ORDER = ["福岡県", "熊本県", "大分県", "長崎県", "佐賀県", "宮崎県", "鹿児島県"];
   const prefectureOf = (e) => {
     const hay = `${e.area || ""} ${e.address || ""}`;
     return PREFECTURE_ORDER.find((p) => hay.includes(p))
