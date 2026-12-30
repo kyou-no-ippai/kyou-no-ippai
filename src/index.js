@@ -4128,6 +4128,15 @@ async function isAuthorized(request, env) {
 // Passwords are stored only as PBKDF2-SHA256 hashes in D1 `users`.
 // The table and diary_entries.user_id are created lazily (same pattern as
 // contact_messages), so no manual migration is needed before deploy.
+//
+// Password recovery without an email-sending service (zero fixed cost):
+// registration issues a one-time-shown recovery code; only its PBKDF2
+// hash is stored (users.recovery_code_hash). /password-reset exchanges
+// email + recovery code for a new password and a fresh recovery code
+// (the old code stops working). Members who registered before this
+// feature have recovery_code_hash = NULL and cannot use /password-reset;
+// they fall back to the contact form. Whether any such external member
+// exists yet is unconfirmed (確かでない).
 const PBKDF2_ITERATIONS = 100000;
 const PASSWORD_MIN_LENGTH = 8;
 
@@ -4159,6 +4168,8 @@ async function ensureUserSchema(env) {
        nickname TEXT NOT NULL,
        nickname_normalized TEXT,
        password_hash TEXT NOT NULL,
+       recovery_code_hash TEXT,
+       session_version INTEGER NOT NULL DEFAULT 0,
        created_at TEXT NOT NULL DEFAULT (datetime('now'))
      )`
   ).run();
@@ -4166,6 +4177,17 @@ async function ensureUserSchema(env) {
   const userColNames = (userCols.results || []).map((r) => r.name);
   if (userColNames.length && !userColNames.includes("nickname_normalized")) {
     await env.DB.prepare("ALTER TABLE users ADD COLUMN nickname_normalized TEXT").run();
+  }
+  // Lazily added columns for pre-existing tables. Existing rows keep
+  // recovery_code_hash = NULL (no recovery code was ever issued to them,
+  // so /password-reset cannot be used) and session_version = 0.
+  if (userColNames.length && !userColNames.includes("recovery_code_hash")) {
+    await env.DB.prepare("ALTER TABLE users ADD COLUMN recovery_code_hash TEXT").run();
+  }
+  if (userColNames.length && !userColNames.includes("session_version")) {
+    await env.DB.prepare(
+      "ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0"
+    ).run();
   }
   // Backfill the normalised form for rows registered before this column
   // existed, then guard uniqueness at the DB level as well as in the
@@ -4218,9 +4240,40 @@ async function verifyPassword(password, stored) {
   return timingSafeEqual(b64urlEncode(actual), b64urlEncode(expected));
 }
 
+// Recovery code: 20 characters from a 32-symbol alphabet that excludes
+// look-alikes (I, L, O, U), shown in groups of four, e.g.
+// XXXX-XXXX-XXXX-XXXX-XXXX. 20 x 5 bits = 100 bits of entropy, so online
+// guessing is infeasible even before the PBKDF2 cost. The plain code is
+// shown exactly once (registration / reset success page) and never
+// stored or backed up; only its PBKDF2 hash goes into D1.
+const RECOVERY_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+function generateRecoveryCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  const chars = [...bytes].map((b) => RECOVERY_CODE_ALPHABET[b & 31]).join("");
+  return chars.match(/.{4}/g).join("-");
+}
+// Accept the code with or without hyphens/spaces, in either case, and in
+// full-width form (NFKC), so a hand-copied code still works.
+function normalizeRecoveryCode(value) {
+  return String(value || "").normalize("NFKC").toUpperCase().replace(/[\s-]/g, "");
+}
+async function hashRecoveryCode(code) {
+  return hashPassword(normalizeRecoveryCode(code));
+}
+// Syntactically valid PBKDF2 string used to spend the same hashing time
+// when the email is unknown / has no recovery code, so /password-reset
+// does not leak account existence through timing. Its verify result is
+// always discarded by the caller.
+const DUMMY_PASSWORD_HASH =
+  `pbkdf2$${PBKDF2_ITERATIONS}$AAAAAAAAAAAAAAAAAAAAAA$` +
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
 async function makeMemberCookie(env, user) {
   const payload = b64urlEncode(new TextEncoder().encode(JSON.stringify({
     uid: user.id, nickname: user.nickname,
+    // Bumped on password reset so sessions issued before the reset
+    // (possibly with the old, forgotten/compromised password) die.
+    sv: user.session_version || 0,
     exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE,
   })));
   const value = `${payload}.${await hmacSign(env, payload)}`;
@@ -4242,9 +4295,13 @@ async function memberUser(request, env) {
   if (!data.uid || data.exp < Math.floor(Date.now() / 1000)) return null;
   if (env.DB) {
     await ensureUserSchema(env);
-    const row = await env.DB.prepare("SELECT id, nickname FROM users WHERE id = ?")
-      .bind(data.uid).first();
+    const row = await env.DB.prepare(
+      "SELECT id, nickname, session_version FROM users WHERE id = ?"
+    ).bind(data.uid).first();
     if (!row) return null;
+    // Cookies issued before session_version existed carry no sv (= 0),
+    // matching pre-existing rows, so nobody is logged out by the upgrade.
+    if ((data.sv || 0) !== (row.session_version || 0)) return null;
     return { id: row.id, nickname: row.nickname };
   }
   return { id: data.uid, nickname: data.nickname || "" };
@@ -4392,6 +4449,7 @@ function renderRegister(origin, { error = "", values = {}, next = "" } = {}) {
       <label>パスワード（確認・もう一度）<input name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
       <div class="hp-field" aria-hidden="true"><label>ウェブサイト<input name="website" tabindex="-1" autocomplete="off"></label></div>
       <p class="muted">パスワードはそのまま保存せず、変換（ハッシュ化）して保存します。公開設定した日記は誰でも見られる公開情報になります。詳しくは<a href="/privacy">プライバシーポリシー</a>と<a href="/terms">免責事項</a>をご覧ください。</p>
+      <p class="muted">登録が完了すると、パスワードを忘れたときに使う「復旧コード」が一度だけ表示されます。メールでの再設定はできないため、表示されたコードを必ず保存してください。</p>
       <p><button type="submit">登録して日記を書く</button></p>
     </form>
     <p>すでに会員の方は <a href="/member-login${q}">会員ログイン</a> へ。管理者の方は <a href="/login${q}">GitHubでログイン</a> してください。</p>`;
@@ -4415,10 +4473,57 @@ function renderMemberLogin(origin, { error = "", values = {}, next = "" } = {}) 
       <p><button type="submit">ログインして日記を書く</button></p>
     </form>
     <p>まだ会員の方は <a href="/register${q}">会員登録（無料）</a> へ。管理者の方は <a href="/login${q}">GitHubでログイン</a> してください。</p>
-    <p class="muted">パスワードを忘れた場合は、<a href="/contact">お問い合わせ</a>からご連絡ください。</p>`;
+    <p class="muted">パスワードを忘れた方は、<a href="/password-reset${q}">復旧コードでパスワードを再設定</a>できます。復旧コードをお持ちでない方は、<a href="/contact">お問い合わせ</a>からご連絡ください。</p>`;
   return layout({
     title: `会員ログイン｜${DIARY_NAME}`, description: SITE_DESC,
     ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/member-login`,
+    noindex: true, body, narrow: true,
+  });
+}
+
+// Shown exactly once, right after registration and after a password
+// reset. The plain code exists only in this response: it is not stored
+// anywhere (only its hash is in D1), so it can never be re-displayed.
+function renderRecoveryCodePage(origin, { heading, lead, code, buttonLabel, buttonHref }) {
+  const body = `
+    ${siteHeader()}
+    <h1>${esc(heading)}</h1>
+    <p class="lead"><strong>${esc(lead)}</strong></p>
+    <div class="card">
+      <p style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:clamp(20px,6vw,30px);letter-spacing:.08em;text-align:center;margin:.4em 0;word-break:break-all">${esc(code)}</p>
+    </div>
+    <p><strong>このコードは再表示できません。スクリーンショットやメモなどで、必ず保存してください。</strong></p>
+    <p class="muted">復旧コードをなくすと、パスワードを忘れたときに再設定できなくなります。他の人に教えないでください。</p>
+    <p><a class="btn" href="${esc(buttonHref)}">${esc(buttonLabel)}</a></p>`;
+  return layout({
+    title: `${heading}｜${DIARY_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/password-reset`,
+    noindex: true, body, narrow: true,
+  });
+}
+
+function renderPasswordReset(origin, { error = "", values = {}, next = "" } = {}) {
+  const q = next ? `?next=${encodeURIComponent(next)}` : "";
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ パスワードの再設定</p>
+    <h1>パスワードの再設定</h1>
+    <p class="lead"><strong>登録時に表示された復旧コードを使って、新しいパスワードを設定できます。</strong></p>
+    ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
+    <form method="post" action="/password-reset${q}">
+      <label>メールアドレス<input name="email" type="email" value="${esc(values.email || "")}" maxlength="200" required autocomplete="email"></label>
+      <label>復旧コード（登録時に保存したコード）<input name="recoveryCode" maxlength="40" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+      <label>新しいパスワード（${PASSWORD_MIN_LENGTH}文字以上）<input name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
+      <label>新しいパスワード（確認・もう一度）<input name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
+      <div class="hp-field" aria-hidden="true"><label>ウェブサイト<input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <p class="muted">再設定が完了すると、新しい復旧コードが一度だけ表示され、以前の復旧コードは使えなくなります。</p>
+      <p><button type="submit">パスワードを再設定する</button></p>
+    </form>
+    <p class="muted">復旧コードをお持ちでない方は、この方法では再設定できません。<a href="/contact">お問い合わせ</a>からご連絡ください。</p>
+    <p>パスワードを思い出した方は <a href="/member-login${q}">会員ログイン</a> へ。まだ会員の方は <a href="/register${q}">会員登録（無料）</a> へ。</p>`;
+  return layout({
+    title: `パスワードの再設定｜${DIARY_NAME}`, description: SITE_DESC,
+    ogImage: `${origin}/og/default.svg`, ogUrl: `${origin}/password-reset`,
     noindex: true, body, narrow: true,
   });
 }
@@ -4427,7 +4532,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 async function handleRegister(request, env, origin, url, ctx) {
   const next = safeReturnPath(url.searchParams.get("next")) || "/write";
   const html = (body, status = 200) => new Response(body, {
-    status, headers: { "content-type": "text/html; charset=utf-8" },
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
   if (request.method === "GET") return html(renderRegister(origin, { next }));
   if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
@@ -4469,11 +4575,15 @@ async function handleRegister(request, env, origin, url, ctx) {
   if (await nicknameTaken()) {
     return fail("このニックネームはすでに使われています。別のニックネームをお試しください。", 409);
   }
+  const recoveryCode = generateRecoveryCode();
   let inserted;
   try {
     inserted = await env.DB.prepare(
-      "INSERT INTO users (email, nickname, nickname_normalized, password_hash) VALUES (?, ?, ?, ?)"
-    ).bind(values.email, values.nickname, nicknameNormalized, await hashPassword(password)).run();
+      "INSERT INTO users (email, nickname, nickname_normalized, password_hash, recovery_code_hash) VALUES (?, ?, ?, ?, ?)"
+    ).bind(
+      values.email, values.nickname, nicknameNormalized,
+      await hashPassword(password), await hashRecoveryCode(recoveryCode)
+    ).run();
   } catch {
     // Unique-index race: report whichever of email / nickname now conflicts.
     if (await nicknameTaken()) {
@@ -4482,17 +4592,29 @@ async function handleRegister(request, env, origin, url, ctx) {
     return fail("このメールアドレスはすでに登録されています。会員ログインをお試しください。", 409);
   }
   scheduleBackup(ctx, backupUser(env, inserted.meta.last_row_id));
-  const headers = new Headers({ location: next });
+  // The member is logged in immediately (same cookie as before), but
+  // instead of redirecting straight to `next`, show the recovery code
+  // exactly once; the button then continues to the original destination.
+  const headers = new Headers({
+    "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+  });
   headers.append("set-cookie", await makeMemberCookie(env, {
-    id: inserted.meta.last_row_id, nickname: values.nickname,
+    id: inserted.meta.last_row_id, nickname: values.nickname, session_version: 0,
   }));
-  return new Response(null, { status: 302, headers });
+  return new Response(renderRecoveryCodePage(origin, {
+    heading: "会員登録が完了しました",
+    lead: "パスワードを忘れたときに使う復旧コードです。",
+    code: recoveryCode,
+    buttonLabel: "保存しました。日記を書く",
+    buttonHref: next,
+  }), { status: 200, headers });
 }
 
 async function handleMemberLogin(request, env, origin, url) {
   const next = safeReturnPath(url.searchParams.get("next")) || "/write";
   const html = (body, status = 200) => new Response(body, {
-    status, headers: { "content-type": "text/html; charset=utf-8" },
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
   });
   if (request.method === "GET") return html(renderMemberLogin(origin, { next }));
   if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
@@ -4506,7 +4628,7 @@ async function handleMemberLogin(request, env, origin, url) {
   }
   await ensureUserSchema(env);
   const user = await env.DB.prepare(
-    "SELECT id, nickname, password_hash FROM users WHERE email = ?"
+    "SELECT id, nickname, password_hash, session_version FROM users WHERE email = ?"
   ).bind(email).first();
   if (!user || !(await verifyPassword(password, user.password_hash))) {
     return fail("メールアドレスまたはパスワードが違います。");
@@ -4514,6 +4636,68 @@ async function handleMemberLogin(request, env, origin, url) {
   const headers = new Headers({ location: next });
   headers.append("set-cookie", await makeMemberCookie(env, user));
   return new Response(null, { status: 302, headers });
+}
+
+// Password reset via the recovery code issued at registration (no email
+// sending service, keeping the zero fixed cost). Every credential
+// failure — unknown email, member without a recovery code (registered
+// before this feature), or wrong code — returns the same generic error
+// after the same PBKDF2 work, so account existence is not leaked.
+async function handlePasswordReset(request, env, origin, url) {
+  const next = safeReturnPath(url.searchParams.get("next")) || "/write";
+  const html = (body, status = 200) => new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
+  });
+  if (request.method === "GET") return html(renderPasswordReset(origin, { next }));
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  const form = await request.formData().catch(() => null);
+  const email = String((form && form.get("email")) || "").trim().toLowerCase().slice(0, 200);
+  const recoveryCode = String((form && form.get("recoveryCode")) || "").slice(0, 100);
+  const password = String((form && form.get("password")) || "");
+  const confirm = String((form && form.get("passwordConfirm")) || "");
+  const fail = (error, status = 400) =>
+    html(renderPasswordReset(origin, { error, values: { email }, next }), status);
+  const genericFail = () =>
+    fail("メールアドレスまたは復旧コードが違います。入力内容をご確認ください。", 401);
+  if (form && String(form.get("website") || "").trim()) return genericFail();
+  if (password.length < PASSWORD_MIN_LENGTH) {
+    return fail(`新しいパスワードは${PASSWORD_MIN_LENGTH}文字以上にしてください。`);
+  }
+  if (password !== confirm) return fail("新しいパスワード（確認）が一致しません。");
+  if (!env || !env.DB || !(env.SESSION_SECRET || env.GITHUB_CLIENT_SECRET)) {
+    return fail("現在パスワードを再設定できません。時間をおいて再度お試しください。", 503);
+  }
+  await ensureUserSchema(env);
+  const user = await env.DB.prepare(
+    "SELECT id, recovery_code_hash FROM users WHERE email = ?"
+  ).bind(email).first();
+  const codeOk = await verifyPassword(
+    normalizeRecoveryCode(recoveryCode),
+    (user && user.recovery_code_hash) || DUMMY_PASSWORD_HASH
+  );
+  if (!user || !user.recovery_code_hash || !codeOk) return genericFail();
+  const newRecoveryCode = generateRecoveryCode();
+  // Conditional on the old code hash so the same code cannot be spent
+  // twice by two simultaneous requests; also bumps session_version to
+  // invalidate sessions issued before the reset.
+  const updated = await env.DB.prepare(
+    `UPDATE users
+        SET password_hash = ?, recovery_code_hash = ?,
+            session_version = COALESCE(session_version, 0) + 1
+      WHERE id = ? AND recovery_code_hash = ?`
+  ).bind(
+    await hashPassword(password), await hashRecoveryCode(newRecoveryCode),
+    user.id, user.recovery_code_hash
+  ).run();
+  if (!updated.meta || updated.meta.changes !== 1) return genericFail();
+  return html(renderRecoveryCodePage(origin, {
+    heading: "パスワードを再設定しました",
+    lead: "新しい復旧コードです。以前の復旧コードは使えなくなりました。",
+    code: newRecoveryCode,
+    buttonLabel: "保存しました。会員ログインへ",
+    buttonHref: `/member-login?next=${encodeURIComponent(next)}`,
+  }));
 }
 
 async function handleMyPage(request, env, origin) {
@@ -4886,6 +5070,7 @@ function renderRobots(origin) {
     "Disallow: /login",
     "Disallow: /register",
     "Disallow: /member-login",
+    "Disallow: /password-reset",
     "Disallow: /mypage",
     "Disallow: /api/",
     "",
@@ -5524,11 +5709,12 @@ const ICON_PNG_URLS = {
 // offline); static assets are cache-first. API, admin, auth and form
 // pages are never cached. Bump CACHE_NAME when the shell changes.
 const SW_JS = `
-const CACHE_NAME = "ramen-map-v1";
+const CACHE_NAME = "ramen-map-v2";
 const SHELL = ["/", "/diary-about", "/icon.svg", "/icon-192.png",
   "/icon-512.png", "/hero.jpg", "/manifest.webmanifest", "/og/default.svg"];
 const NEVER_CACHE = ["/api/", "/admin/", "/write", "/login", "/logout",
-  "/auth/", "/contact", "/register", "/member-login", "/mypage", "/sw.js"];
+  "/auth/", "/contact", "/register", "/member-login", "/password-reset",
+  "/mypage", "/sw.js"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
@@ -6453,7 +6639,7 @@ function renderPrivacy(origin) {
     <p>公開設定で投稿された日記（ニックネーム、店名、写真、感想など）は、公開情報として扱います。公開された内容は本ポリシーの対象外であり、誰でも閲覧・共有できます。公開したくない内容は、非公開設定で保存してください。</p>
     <h2>会員登録で取得する情報</h2>
     <ul>
-      <li>取得する情報：メールアドレス、ニックネーム、パスワード（そのまま保存せず、変換して保存します）。</li>
+      <li>取得する情報：メールアドレス、ニックネーム、パスワードと復旧コード（どちらもそのまま保存せず、変換して保存します）。</li>
       <li>利用目的：ログインの確認、日記の表示（ニックネーム）、本人確認と不正利用の防止のため。</li>
       <li>メールアドレスを公開することはありません。取得した情報を第三者へ販売することはありません。</li>
     </ul>
@@ -6602,6 +6788,8 @@ export default {
     if (url.pathname === "/register") return handleRegister(request, env, origin, url, ctx);
 
     if (url.pathname === "/member-login") return handleMemberLogin(request, env, origin, url);
+
+    if (url.pathname === "/password-reset") return handlePasswordReset(request, env, origin, url);
 
     if (url.pathname === "/mypage") return handleMyPage(request, env, origin);
 
