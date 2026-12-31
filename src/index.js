@@ -4025,6 +4025,77 @@ async function getEntry(env, id) {
   return entries.find((e) => e.id === id) || null;
 }
 
+// ---- Same-shop grouping ---------------------------------------------------
+// Two diaries are treated as the same shop only when the normalised shop
+// names match AND the location does not contradict it:
+//   - both addresses present  -> normalised addresses must be identical
+//     (same-name chain branches at different addresses stay separate);
+//   - an address missing      -> normalised areas must match and be
+//     non-empty (name alone is never enough, so chain branches with no
+//     address recorded are not merged on a guess).
+// Normalisation folds full/half width (NFKC), katakana->hiragana, case,
+// whitespace and punctuation. Addresses also drop the postcode, fold
+// 丁目/番地/号 and small kanji numerals (三丁目 = 3丁目 = 3-), and drop a
+// leading prefecture name so "熊本県熊本市…" and "熊本市…" can match.
+// Anything still differing (building name, different street number, ...)
+// keeps entries apart: missing a grouping is safer than merging two shops.
+function normalizeShopText(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .replace(/[\u30A1-\u30F6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .replace(/[\s\u200B-\u200D\uFEFF\u2010-\u2015\u2212・･.,、。!！?？:：;；/／\\|｜_\-ー―—–~〜'"「」『』()（）[\]【】]/g, "")
+    .toLowerCase();
+}
+const KANJI_NUMERALS = { "一": "1", "二": "2", "三": "3", "四": "4", "五": "5",
+  "六": "6", "七": "7", "八": "8", "九": "9", "十": "10" };
+function normalizeAddress(value) {
+  let a = String(value || "").normalize("NFKC");
+  a = a.replace(/〒?\s*\d{3}-?\d{4}/, ""); // postcode
+  a = a.replace(/^\s*(北海道|東京都|京都府|大阪府|.{2,3}県)/, ""); // prefecture
+  a = a.replace(/([一二三四五六七八九十]+)(丁目|番地|号)/g,
+    (_, n, unit) => [...n].map((c) => KANJI_NUMERALS[c] || c).join("") + unit);
+  a = a.replace(/丁目|番地|番/g, "-").replace(/号/g, "");
+  return normalizeShopText(a);
+}
+function isSameShop(a, b) {
+  const nameA = normalizeShopText(a && a.shopName);
+  const nameB = normalizeShopText(b && b.shopName);
+  if (!nameA || nameA !== nameB) return false;
+  const addrA = normalizeAddress(a && a.address);
+  const addrB = normalizeAddress(b && b.address);
+  if (addrA && addrB) return addrA === addrB;
+  const areaA = normalizeShopText(a && a.area);
+  const areaB = normalizeShopText(b && b.area);
+  return !!areaA && areaA === areaB;
+}
+// Map of entry id -> number of public diaries for the same shop (incl.
+// itself), computed over the given (public) entries via pairwise grouping.
+function shopDiaryCounts(publicEntries) {
+  const counts = new Map();
+  const assigned = new Set();
+  for (const e of publicEntries) {
+    if (assigned.has(e.id)) continue;
+    const group = publicEntries.filter((o) => o.id === e.id || isSameShop(e, o));
+    for (const g of group) { counts.set(g.id, group.length); assigned.add(g.id); }
+  }
+  return counts;
+}
+// Reorder so diaries of the same shop sit next to each other, keeping the
+// incoming order otherwise (first member of each shop keeps its position).
+function groupSameShopAdjacent(sorted) {
+  const out = [];
+  const used = new Set();
+  for (const e of sorted) {
+    if (used.has(e.id)) continue;
+    for (const o of sorted) {
+      if (!used.has(o.id) && (o.id === e.id || isSameShop(e, o))) {
+        out.push(o); used.add(o.id);
+      }
+    }
+  }
+  return out;
+}
+
 // ---- Admin login: GitHub OAuth -------------------------------------------
 // Env: GITHUB_CLIENT_ID (var, public), GITHUB_CLIENT_SECRET (Worker secret,
 // also the HMAC key for cookies), ADMIN_GITHUB_LOGIN (default kyou-no-ippai).
@@ -4442,8 +4513,37 @@ function renderRegister(origin, { error = "", values = {}, next = "" } = {}) {
     <p class="lead"><strong>登録すると、あなたの推し麺日記を書いて公開できます。</strong></p>
     ${error ? `<div class="card"><strong>${esc(error)}</strong></div>` : ""}
     <form method="post" action="/register${q}">
-      <label>ニックネーム（必須・日記に表示される名前）<input name="nickname" value="${esc(values.nickname || "")}" maxlength="30" required autocomplete="nickname"></label>
-      <p class="muted">他の会員と同じニックネームや、運営・公式を名乗る名前は使えません。</p>
+      <label>ニックネーム（必須・日記に表示される名前）<input id="nicknameInput" name="nickname" value="${esc(values.nickname || "")}" maxlength="30" required autocomplete="nickname"></label>
+      <p class="muted">ニックネームは先着順で、他の会員と同じ名前は使えません。運営・公式を名乗る名前も使えません。</p>
+      <p id="nicknameStatus" class="nickname-status" aria-live="polite"></p>
+      <script>
+      (function () {
+        var input = document.getElementById("nicknameInput");
+        var status = document.getElementById("nicknameStatus");
+        if (!input || !status) return;
+        var timer = null, seq = 0;
+        function show(text, cls) { status.textContent = text; status.className = "nickname-status " + cls; }
+        input.addEventListener("input", function () {
+          var name = input.value.trim();
+          clearTimeout(timer);
+          if (!name) { show("", ""); return; }
+          show("確認中…", "");
+          var mine = ++seq;
+          timer = setTimeout(function () {
+            fetch("/register/nickname-check?nickname=" + encodeURIComponent(name))
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (mine !== seq) return;
+                if (d.available) show("このニックネームは使えます。", "ok");
+                else if (d.reason === "reserved") show("運営・公式を名乗る名前は使えません。別のニックネームをお試しください。", "ng");
+                else if (d.reason === "taken") show("このニックネームはすでに使われています。別のニックネームをお試しください。", "ng");
+                else show("", "");
+              })
+              .catch(function () { if (mine === seq) show("", ""); });
+          }, 400);
+        });
+      })();
+      </script>
       <label>メールアドレス（必須・ログインに使います）<input name="email" type="email" value="${esc(values.email || "")}" maxlength="200" required autocomplete="email"></label>
       <label>パスワード（必須・${PASSWORD_MIN_LENGTH}文字以上）<input name="password" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
       <label>パスワード（確認・もう一度）<input name="passwordConfirm" type="password" minlength="${PASSWORD_MIN_LENGTH}" required autocomplete="new-password"></label>
@@ -4529,6 +4629,31 @@ function renderPasswordReset(origin, { error = "", values = {}, next = "" } = {}
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Live availability check for the registration form. Nicknames are public
+// (shown on diaries), so reporting taken/reserved reveals nothing private.
+// The authoritative check still runs again at registration time.
+async function handleNicknameCheck(request, env, url) {
+  const jsonRes = (obj, status = 200) => new Response(JSON.stringify(obj), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+  if (request.method !== "GET") return jsonRes({ error: "method not allowed" }, 405);
+  const nickname = String(url.searchParams.get("nickname") || "").trim().slice(0, 30);
+  const normalized = normalizeNickname(nickname);
+  if (!normalized) return jsonRes({ available: false, reason: "empty" });
+  if (RESERVED_NICKNAMES.has(normalized)) {
+    return jsonRes({ available: false, reason: "reserved" });
+  }
+  if (!env || !env.DB) return jsonRes({ available: false, reason: "unavailable" }, 503);
+  await ensureUserSchema(env);
+  const rows = await env.DB.prepare("SELECT nickname, nickname_normalized FROM users").all();
+  const taken = (rows.results || []).some((row) =>
+    (row.nickname_normalized || normalizeNickname(row.nickname)) === normalized);
+  return jsonRes(taken
+    ? { available: false, reason: "taken" }
+    : { available: true });
+}
 async function handleRegister(request, env, origin, url, ctx) {
   const next = safeReturnPath(url.searchParams.get("next")) || "/write";
   const html = (body, status = 200) => new Response(body, {
@@ -4840,6 +4965,13 @@ a.card:hover{text-decoration:none;box-shadow:0 8px 24px rgba(33,28,22,.12);trans
 .card .shop{font-family:var(--serif);font-size:20px;font-weight:700;line-height:1.5}
 .card .hitokoto{margin:8px 0 4px;color:var(--ink-soft)}
 .fav{color:var(--shu);font-size:14px;letter-spacing:.1em}
+.shop-count{display:inline-block;vertical-align:middle;border:1px solid var(--shu);color:var(--shu-dark);background:#fdf3ec;border-radius:999px;padding:1px 10px;margin-left:6px;font-size:12.5px;font-family:var(--sans);font-weight:600;letter-spacing:.04em;white-space:nowrap}
+.same-shop{margin:40px 0}
+.same-shop-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.same-shop-grid .card .thumb{height:160px}
+.nickname-status{font-size:14px;margin:-8px 0 14px;min-height:1.4em}
+.nickname-status.ok{color:#2e6b34;font-weight:600}
+.nickname-status.ng{color:var(--shu-dark);font-weight:600}
 .area-head{display:flex;align-items:baseline;gap:12px;margin:36px 0 16px}
 .area-head h3{margin:0;font-size:22px;letter-spacing:.08em}
 .area-head .count{color:var(--muted);font-size:13px}
@@ -4905,6 +5037,7 @@ footer.site .foot-logo{font-family:var(--serif);letter-spacing:.16em;color:var(-
   .hero .quote{padding:14px 16px}
   header.site nav{gap:14px}
   .grid{grid-template-columns:1fr}
+  .same-shop-grid{grid-template-columns:1fr}
   section{margin:40px 0}
 }
 </style>
@@ -5216,11 +5349,12 @@ function renderTop(origin, entries, params) {
     return true;
   });
   const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(v)}</option>`;
+  const shopCounts = shopDiaryCounts(publicEntries);
   const card = (e) => `
     <a class="card" href="/diary/${e.id}">
       ${e.topPhotoId ? `<img class="thumb" src="/photos/${e.topPhotoId}.jpg" alt="${esc(e.shopName)}のトップ写真">` : ""}
       <div class="card-body">
-        <div class="shop">${esc(e.shopName)}${e.isFavorite ? ' <span class="fav">推し</span>' : ""}</div>
+        <div class="shop">${esc(e.shopName)}${e.isFavorite ? ' <span class="fav">推し</span>' : ""}${(shopCounts.get(e.id) || 1) >= 2 ? ` <span class="shop-count">この店の日記 ${shopCounts.get(e.id)}件</span>` : ""}</div>
         <div class="muted">${esc(e.area)}｜${esc(e.nickname)}の日記｜訪問日 ${esc(e.visitedOn)}</div>
         <p class="hitokoto">${esc(e.hitokoto)}</p>
         <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(e.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
@@ -5266,7 +5400,10 @@ function renderTop(origin, entries, params) {
       <p class="cs-sub">このエリアの一杯の記録が、ここに並ぶ予定です。</p>
     </div>`;
     }
-    const sorted = [...list].sort(representativeOrder);
+    const byRepresentative = [...list].sort(representativeOrder);
+    // When searching, keep diaries of the same shop next to each other so
+    // a shop-name hit reads as one group instead of scattered cards.
+    const sorted = q ? groupSameShopAdjacent(byRepresentative) : byRepresentative;
     if (isFiltering || sorted.length <= 3) {
       return `${head}<div class="grid">${sorted.map(card).join("")}</div>`;
     }
@@ -5347,7 +5484,7 @@ function canEditEntry(env, actor, entry) {
 // 10 博多一成一代, 11 ラーメン内田家, 12 博多元気一杯.
 const IMAGE_PHOTO_ENTRY_IDS = new Set([6, 8, 9, 10, 11, 12]);
 
-function renderDiary(origin, entry, canEdit = false) {
+function renderDiary(origin, entry, canEdit = false, sameShopEntries = []) {
   const url = `${origin}/diary/${entry.id}`;
   const desc = `${entry.hitokoto}（${entry.area}）`;
   const s = entry.scores || {};
@@ -5386,6 +5523,20 @@ ${url}`;
       <button class="sub" id="copyIntro">紹介文をコピー</button>
       <script>document.getElementById('copyIntro').addEventListener('click',function(){navigator.clipboard.writeText(${JSON.stringify(shareText).replace(/</g,'\\u003c')}).then(()=>this.textContent='紹介文をコピーしました')})</script>
     </p>
+    ${sameShopEntries.length ? `
+    <section class="same-shop">
+      <h2>この店の他の日記（${sameShopEntries.length}件）</h2>
+      <div class="same-shop-grid">
+        ${sameShopEntries.map((e) => `
+        <a class="card" href="/diary/${e.id}">
+          ${(e.topPhotoId || (e.photoIds || [])[0]) ? `<img class="thumb" src="/photos/${e.topPhotoId || e.photoIds[0]}.jpg" alt="${esc(e.shopName)}の写真">` : ""}
+          <div class="card-body">
+            <div class="muted">${esc(e.nickname)}の日記｜訪問日 ${esc(e.visitedOn)}</div>
+            <p class="hitokoto">${esc(e.hitokoto)}</p>
+          </div>
+        </a>`).join("")}
+      </div>
+    </section>` : ""}
     ${diaryBanner()}`;
   return layout({
     title: `${entry.shopName}｜${DIARY_NAME}`,
@@ -6785,6 +6936,8 @@ export default {
 
     if (url.pathname === "/login") return handleLogin(request, env, origin, url);
 
+    if (url.pathname === "/register/nickname-check") return handleNicknameCheck(request, env, url);
+
     if (url.pathname === "/register") return handleRegister(request, env, origin, url, ctx);
 
     if (url.pathname === "/member-login") return handleMemberLogin(request, env, origin, url);
@@ -6837,10 +6990,14 @@ export default {
 
     const diaryMatch = url.pathname.match(/^\/diary\/(\d+)$/);
     if (diaryMatch) {
-      const entry = await getEntry(env, Number(diaryMatch[1]));
+      const entries = await listEntries(env);
+      const entry = entries.find((e) => e.id === Number(diaryMatch[1])) || null;
       if (!entry || !entry.isPublic) return notFound();
+      const sameShopEntries = entries
+        .filter((e) => e.isPublic && e.id !== entry.id && isSameShop(entry, e))
+        .sort((a, b) => String(b.visitedOn || "").localeCompare(String(a.visitedOn || "")) || b.id - a.id);
       const actor = await currentActor(request, env);
-      return html(renderDiary(origin, entry, canEditEntry(env, actor, entry)));
+      return html(renderDiary(origin, entry, canEditEntry(env, actor, entry), sameShopEntries));
     }
 
     return notFound();
