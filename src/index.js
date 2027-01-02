@@ -6212,15 +6212,19 @@ async function backupDiaryDeleted(env, entry, photoIds) {
 }
 
 // Full re-sync: README + every user + every diary/photo (incl. seed 12).
-async function syncAllBackup(env) {
+async function syncAllBackup(env, offset = 0) {
   const result = { users: 0, diaries: 0, failed: 0 };
-  if (!await backupFile(env, "readme", "README.md", BACKUP_README, "backup README")) result.failed++;
-  await ensureUserSchema(env);
-  const users = await env.DB.prepare("SELECT id FROM users ORDER BY id").all();
-  for (const u of users.results || []) {
-    if (await backupUser(env, u.id)) result.users++; else result.failed++;
+  if (offset === 0) {
+    if (!await backupFile(env, "readme", "README.md", BACKUP_README, "backup README")) result.failed++;
+    await ensureUserSchema(env);
+    const users = await env.DB.prepare("SELECT id FROM users ORDER BY id").all();
+    for (const u of users.results || []) {
+      if (await backupUser(env, u.id)) result.users++; else result.failed++;
+    }
   }
-  const entries = await env.DB.prepare("SELECT id FROM diary_entries ORDER BY id").all();
+  const entries = await env.DB.prepare(
+    "SELECT id FROM diary_entries ORDER BY id LIMIT 4 OFFSET ?"
+  ).bind(offset).all();
   for (const e of entries.results || []) {
     if (await backupDiary(env, e.id)) result.diaries++; else result.failed++;
   }
@@ -6245,7 +6249,9 @@ async function handleAdminBackup(request, env, origin) {
   if (!env || !env.DB) return page("<h1>バックアップ状態</h1><p>D1（DB）が未設定です。</p>", 503);
   let syncResult = null;
   if (request.method === "POST") {
-    syncResult = await syncAllBackup(env);
+    const form = await request.formData().catch(() => null);
+      const offset = Math.max(0, parseInt(form?.get("offset"), 10) || 0);
+      syncResult = await syncAllBackup(env, offset);
   } else if (request.method !== "GET") {
     return new Response("Method Not Allowed", { status: 405 });
   }
@@ -6267,7 +6273,8 @@ async function handleAdminBackup(request, env, origin) {
       : "<p><strong>未設定:</strong> Worker secret <code>GITHUB_BACKUP_TOKEN</code> が未設定のため、バックアップはスキップされています（サイト本体は通常動作）。保管庫リポジトリを作成し、トークンを登録してください。</p>"}
     ${syncResult ? `<p>全件同期の結果: 会員 ${syncResult.users}件・日記 ${syncResult.diaries}件・失敗 ${syncResult.failed}件</p>` : ""}
     <form method="post" action="/admin/backup">
-      <button type="submit">全件同期（手動再送）</button>
+      <label>開始位置（0から4件ずつ） <input type="number" name="offset" value="0" min="0" step="4"></label>
+        <button type="submit">分割同期（手動再送）</button>
     </form>
     <h2>失敗一覧（直近100件中 ${failures.length}件）</h2>
     ${failures.length ? failures.map((r) => `
