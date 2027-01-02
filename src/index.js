@@ -5176,8 +5176,8 @@ function diaryJsonLd(origin, entry) {
   return {
     "@context": "https://schema.org",
     "@type": "BlogPosting",
-    headline: `${entry.shopName}｜${DIARY_NAME}`,
-    description: `${entry.hitokoto}（${entry.area}）`,
+    headline: diarySeoTitle(entry),
+    description: diarySeoDescription(entry),
     url,
     mainEntityOfPage: url,
     image: ogImageUrl(origin, entry),
@@ -5224,6 +5224,7 @@ function renderSitemap(origin, entries) {
     .pop();
   const urls = [
     { loc: `${origin}/`, lastmod: latest },
+    ...AREA_PAGES.map((a) => ({ loc: `${origin}/area/${a.slug}`, lastmod: latest })),
     { loc: `${origin}/diary-about` },
     { loc: `${origin}/contact` },
     { loc: `${origin}/terms` },
@@ -5239,6 +5240,88 @@ function renderSitemap(origin, entries) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${items}\n</urlset>\n`;
 }
 
+
+// ---- SEO: area pages (only prefectures that have public diaries) ---------
+const AREA_PAGES = [
+  { slug: "fukuoka", prefecture: "福岡県", short: "福岡" },
+  { slug: "kumamoto", prefecture: "熊本県", short: "熊本" },
+];
+const PREFECTURE_ORDER_ALL = ["福岡県", "熊本県", "大分県", "長崎県", "佐賀県", "宮崎県", "鹿児島県"];
+function prefectureOfEntry(e) {
+  const hay = `${(e && e.area) || ""} ${(e && e.address) || ""}`;
+  return PREFECTURE_ORDER_ALL.find((pref) => hay.includes(pref))
+    || (hay.match(/[^\s〒0-9０-９]{2,4}[都道府県]/) || [])[0]
+    || "";
+}
+function areaPageOfEntry(e) {
+  const pref = prefectureOfEntry(e);
+  return AREA_PAGES.find((a) => a.prefecture === pref) || null;
+}
+function cityOfEntry(e) {
+  let s = String((e && e.area) || "").trim();
+  const pref = prefectureOfEntry(e);
+  if (pref && s.startsWith(pref)) s = s.slice(pref.length);
+  const gun = s.match(/^[^\s]*郡(.+)$/);
+  if (gun) s = gun[1];
+  const m = s.match(/^(.+?市.+?区|.+?[市区町村])/);
+  return (m ? m[1] : s) || String((e && e.area) || "");
+}
+function diarySeoTitle(entry) {
+  const city = cityOfEntry(entry);
+  return city
+    ? `${entry.shopName}（${city}）｜${MEDIA_NAME}`
+    : `${entry.shopName}｜${MEDIA_NAME}`;
+}
+function diarySeoDescription(entry) {
+  const cond = (entry.conditions || []).filter(Boolean).join("・");
+  const parts = [
+    entry.hitokoto,
+    entry.area ? `${entry.area}のラーメン日記。` : "",
+    cond ? `条件：${cond}。` : "",
+    `点数で裁かず、みんなの推し麺日記で選ぶ${MEDIA_NAME}。`,
+  ].filter(Boolean);
+  return parts.join(" ");
+}
+function renderArea(origin, areaPage, entries) {
+  const publicEntries = entries.filter((e) => e.isPublic);
+  const list = publicEntries
+    .filter((e) => prefectureOfEntry(e) === areaPage.prefecture)
+    .sort((a, b) =>
+      Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite))
+      || String(b.visitedOn || "").localeCompare(String(a.visitedOn || ""))
+      || b.id - a.id);
+  const shopCounts = shopDiaryCounts(publicEntries);
+  const card = (e) => `
+    <a class="card" href="/diary/${e.id}">
+      ${e.topPhotoId ? `<img class="thumb" src="/photos/${e.topPhotoId}.jpg" alt="${esc(e.shopName)}のトップ写真">` : ""}
+      <div class="card-body">
+        <div class="shop">${esc(e.shopName)}${e.isFavorite ? ' <span class="fav">推し</span>' : ""}${(shopCounts.get(e.id) || 1) >= 2 ? ` <span class="shop-count">この店の日記 ${shopCounts.get(e.id)}件</span>` : ""}</div>
+        <div class="muted">${esc(e.area)}｜${esc(e.nickname)}の日記｜訪問日 ${esc(e.visitedOn)}</div>
+        <p class="hitokoto">${esc(e.hitokoto)}</p>
+        <div>${(e.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${(e.conditions || []).map((t) => `<span class="tag cond">${esc(t)}</span>`).join("")}</div>
+      </div>
+    </a>`;
+  const otherAreas = AREA_PAGES.filter((a) => a.slug !== areaPage.slug);
+  const body = `
+    ${siteHeader()}
+    <p class="crumb"><a href="/">トップ</a> ＞ ${esc(areaPage.prefecture)}のラーメン</p>
+    <h1>${esc(areaPage.short)}のラーメン｜みんなの推し麺日記</h1>
+    <p class="lead">${esc(areaPage.prefecture)}で実際に食べた人の公開日記${list.length}件。点数で店を裁かず、決め手・駐車場・子連れなどの生活条件と「また来たい」記憶で、今日の一杯を30秒で選べます。</p>
+    ${betaNotice()}
+    <section id="areas">
+      <h2>${esc(areaPage.prefecture)}の公開日記</h2>
+      ${list.length ? `<div class="grid">${list.map(card).join("")}</div>` : "<p>公開日記はまだありません。</p>"}
+    </section>
+    ${otherAreas.length ? `<p class="row">${otherAreas.map((a) => `<a class="btn sub" href="/area/${a.slug}">${esc(a.short)}のラーメンを見る</a>`).join("")}<a class="btn sub" href="/#areas">他のエリアを探す</a></p>` : ""}
+    ${diaryBanner()}`;
+  return layout({
+    title: `${areaPage.short}のラーメン｜みんなの推し麺日記｜${MEDIA_NAME}`,
+    description: `${areaPage.prefecture}のラーメンを、実際に食べた人の推し麺日記${list.length}件から選べます。決め手・駐車場・子連れなどの条件と「また来たい」で、今日の一杯を30秒で決める${MEDIA_NAME}の${areaPage.short}エリアページ。`,
+    ogImage: `${origin}/og/default.svg`,
+    ogUrl: `${origin}/area/${areaPage.slug}`,
+    body,
+  });
+}
 
 function siteHeader() {
   return `<header class="site">
@@ -5391,7 +5474,8 @@ function renderTop(origin, entries, params) {
   const areaSections = prefectureNames.map((pref) => {
     const list = byPrefecture.get(pref);
     const total = list ? list.length : 0;
-    const head = `<div class="area-head"><h3>${esc(pref)}</h3><span class="count">公開日記 ${total}件</span></div>`;
+    const areaPage = AREA_PAGES.find((a) => a.prefecture === pref);
+    const head = `<div class="area-head"><h3>${esc(pref)}</h3><span class="count">公開日記 ${total}件</span>${areaPage && total ? ` <a href="/area/${areaPage.slug}">${esc(areaPage.short)}のラーメン一覧</a>` : ""}</div>`;
     if (!list) {
       return `${head}
     <div class="coming-soon">
@@ -5486,7 +5570,8 @@ const IMAGE_PHOTO_ENTRY_IDS = new Set([6, 8, 9, 10, 11, 12]);
 
 function renderDiary(origin, entry, canEdit = false, sameShopEntries = []) {
   const url = `${origin}/diary/${entry.id}`;
-  const desc = `${entry.hitokoto}（${entry.area}）`;
+  const desc = diarySeoDescription(entry);
+  const areaPage = areaPageOfEntry(entry);
   const s = entry.scores || {};
   const shareText = `${entry.hitokoto}
 ${entry.shopName}｜${DIARY_NAME}
@@ -5497,7 +5582,7 @@ ${url}`;
     `<div class="score-row"><span>${label}</span><span class="stars">${stars(v)}</span></div>`;
   const body = `
     ${siteHeader()}
-    <p class="crumb"><a href="/">トップ</a> ＞ ${DIARY_NAME}（日記）＞ ${esc(entry.area)}</p>
+    <p class="crumb"><a href="/">トップ</a> ＞ ${areaPage ? `<a href="/area/${areaPage.slug}">${esc(areaPage.prefecture)}のラーメン</a> ＞ ` : ""}${DIARY_NAME}（日記）＞ ${esc(entry.area)}</p>
     <div class="diary-title-row">
       <h1>${esc(entry.shopName)}${entry.isFavorite ? ' <span class="fav">推し</span>' : ""}</h1>
       ${canEdit ? `<a class="edit-link" href="/write?id=${entry.id}" aria-label="この日記を編集" title="この日記を編集"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>編集</a>` : ""}
@@ -5539,7 +5624,7 @@ ${url}`;
     </section>` : ""}
     ${diaryBanner()}`;
   return layout({
-    title: `${entry.shopName}｜${DIARY_NAME}`,
+    title: diarySeoTitle(entry),
     description: desc,
     ogImage: ogImageUrl(origin, entry),
     ogUrl: url,
@@ -6927,6 +7012,14 @@ export default {
     if (url.pathname === "/") {
       const entries = await listEntries(env);
       return html(renderTop(origin, entries, url.searchParams));
+    }
+
+    const areaMatch = url.pathname.match(/^\/area\/([a-z]+)$/);
+    if (areaMatch) {
+      const areaPage = AREA_PAGES.find((a) => a.slug === areaMatch[1]);
+      if (!areaPage) return notFound();
+      const entries = await listEntries(env);
+      return html(renderArea(origin, areaPage, entries));
     }
 
     if (url.pathname === "/diary-about") return html(renderDiaryAbout(origin));
